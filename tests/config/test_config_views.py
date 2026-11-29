@@ -14,6 +14,8 @@ from tool_approvals.config.views import (
     RuleView,
     TlsView,
     WaitRouteView,
+    WebAppIconView,
+    WebAppView,
     approvals_view,
     gate_view,
     migrate_view,
@@ -165,6 +167,25 @@ def test_the_approvals_view_resolves_its_secrets_and_kernel_values(tmp_path: Pat
     assert (view.caps.waiting_per_principal, view.caps.live_waits_per_principal) == (10, 10)
     assert view.approvers.tls is None
     assert view.requests.tls is not None
+
+
+def test_the_desk_web_app_defaults_to_its_own_name_and_icons(tmp_path: Path) -> None:
+    document = _approvals_document(tmp_path)
+    del document["approvals"]["desk"]["web_app"]
+    view = approvals_view(load(_write(tmp_path, document)), {"IDP_SECRET": "idp-secret", **CHANNEL_ENV})
+    assert view.desk.web_app == WebAppView("Approvals", ())
+
+
+def test_the_desk_web_app_reads_each_icon_file_as_it_is(tmp_path: Path) -> None:
+    document = _approvals_document(tmp_path)
+    icon = tmp_path / "icon.svg"
+    icon.write_bytes(b"<svg/>\n")  # an icon's trailing line break is its own, unlike a secret's
+    document["approvals"]["desk"]["web_app"] = {
+        "name": "Example Approvals",
+        "icons": [{"file": str(icon), "sizes": "any", "type": "image/svg+xml"}],
+    }
+    view = approvals_view(load(_write(tmp_path, document)), {"IDP_SECRET": "idp-secret", **CHANNEL_ENV})
+    assert view.desk.web_app == WebAppView("Example Approvals", (WebAppIconView(b"<svg/>\n", "any", "image/svg+xml"),))
 
 
 def test_migrate_reads_only_the_database_secret(tmp_path: Path) -> None:

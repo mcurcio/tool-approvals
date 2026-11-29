@@ -19,12 +19,18 @@ from jinja2 import Environment, PackageLoader
 
 from tool_approvals.approvals.app.answers import ApprovalDetail
 from tool_approvals.approvals.app.waiting import WaitingSummary
+from tool_approvals.config.views import WebAppIconView
 
 _PACKAGE: Final = "tool_approvals.approvals.edges.desk"
 
 STYLESHEET: Final = files(_PACKAGE).joinpath("desk.css").read_bytes()
 SCRIPT: Final = files(_PACKAGE).joinpath("desk.js").read_bytes()  # the push page's registration
 SERVICE_WORKER: Final = files(_PACKAGE).joinpath("desk-sw.js").read_bytes()  # shows the push notices
+# The web app manifest's icons when none are configured: the package's own.
+DEFAULT_ICONS: Final = tuple(
+    WebAppIconView(files(_PACKAGE).joinpath("icons", f"icon-{size}.png").read_bytes(), f"{size}x{size}", "image/png")
+    for size in (192, 512)
+)
 _HIDDEN_CATEGORIES: Final = frozenset({"Cc", "Cf", "Zl", "Zp"})
 _COMBINING: Final = "Mn"  # a nonspacing mark: hidden only where nothing visible carries it
 _KEPT: Final = frozenset("\n")
@@ -97,10 +103,10 @@ def list_page(rows: Sequence[WaitingSummary], *, stylesheet: str, review_base: s
     )
 
 
-def push_page(push: PushOffer, *, stylesheet: str, list_page: str | None) -> str:
-    """The push offer: the one page that loads a script (`push.script`), with a link back to `list_page` when
-    given."""
-    return _PUSH.render(title=_PUSH_TITLE, stylesheet=stylesheet, push=push, list_page=list_page)
+def push_page(push: PushOffer, *, stylesheet: str, manifest: str, list_page: str | None) -> str:
+    """The push offer: the one page that loads a script (`push.script`) and links the web app `manifest`, with a
+    link back to `list_page` when given."""
+    return _PUSH.render(title=_PUSH_TITLE, stylesheet=stylesheet, push=push, manifest=manifest, list_page=list_page)
 
 
 def message_page(title: str, message: str, *, stylesheet: str) -> str:

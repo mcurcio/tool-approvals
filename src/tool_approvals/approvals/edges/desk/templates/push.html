@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% block head %}<script src="{{ push.script }}" defer></script>
+{% block head %}<link rel="manifest" href="{{ manifest }}">
+<script src="{{ push.script }}" defer></script>
 {% endblock %}
 {% block main %}
 <h1>{{ title }}</h1>

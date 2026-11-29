@@ -322,6 +322,11 @@ approvals: # `approvals migrate` reads only approvals.database
     public_url: https://approvals.example.com
     session_key: { file: /run/secrets/desk-session-key } # at least 32 bytes
     form_key: { file: /run/secrets/desk-form-key } # at least 32 bytes, separate from the session key
+    web_app: # the web app manifest the push page links, so the desk can be installed (Web Push on iOS needs it)
+      name: Approvals # default; the installed app's name
+      icons: # default: the desk's own
+        - { file: /etc/tool-approvals/icon-192.png, sizes: 192x192, type: image/png }
+        - { file: /etc/tool-approvals/icon-512.png, sizes: 512x512 } # type: image/png is the default
   delivery:
     attempt_timeout: 5s # default; one webhook or push attempt
     give_up_after: 24h # default; a channel failing longer than this dead-letters events older than it (retention is at least it)
@@ -344,6 +349,8 @@ approvals: # `approvals migrate` reads only approvals.database
 | `desk.public_url` | The desk's external HTTPS address; the sign-in callback is `<public_url>/callback` |
 | `delivery.attempt_timeout` | One webhook or Web Push attempt; past it the channel pauses with backoff. Default `5s` |
 | `delivery.give_up_after` | Once a channel has been failing (paused since its last 2xx) for longer than this, an event older than this is dead-lettered and delivery moves on. Default `24h`; `retention` must be at least it when any channel is configured |
+| `desk.web_app.name` | The installed web app's `name` and `short_name` in the [manifest](desk.md#installing-the-desk-as-a-web-app). Default `Approvals` |
+| `desk.web_app.icons` | The manifest's icons, each a `file` the desk reads when it starts (refused if unreadable or empty) and serves at `/icons/<n>`, its `sizes` (`WIDTHxHEIGHT`, several separated by spaces, or `any`) and `type` (an `image/` media type, default `image/png`). Without any, the desk's own 192×192 and 512×512 PNGs |
 | `desk.session_key`, `desk.form_key` | Two separate secrets of at least 32 bytes (refused if they are equal), the same on every replica. The session key signs the sign-in cookie, so whoever holds it can mint a qualifying session: guard it as answer authority |
 
 ## `channels`: where Approvals sends events
@@ -407,4 +414,5 @@ Besides each value's grammar and the unknown-key and duplicate-key refusals:
 - `approvals.database.lock_timeout` at most a quarter of `gate.check_budget`, when the file has both sections.
 
 When a command starts it also checks that its sections are present and its secrets resolve (and that each desk key
-is at least 32 bytes, and that the two desk keys differ). A change takes a restart; there is no reload.
+is at least 32 bytes, that the two desk keys differ, and that each `desk.web_app.icons` file reads and is not
+empty). A change takes a restart; there is no reload.

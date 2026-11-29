@@ -20,7 +20,7 @@ from tool_approvals.approvals.app.push import PushDesk, PushRegistrations
 from tool_approvals.approvals.app.rules import Rules
 from tool_approvals.approvals.app.waiting import WaitingList
 from tool_approvals.approvals.edges.desk.app import desk_app
-from tool_approvals.config.views import DeskView, IdpView
+from tool_approvals.config.views import DeskView, IdpView, WebAppView
 from tool_approvals.kernel.names import Ticket
 from tool_approvals.kernel.requests import CallRef, Ticketed
 
@@ -53,20 +53,28 @@ def push_desk(world: World, uow: UnitOfWorkFactory | None = None) -> PushDesk:
 
 
 @asynccontextmanager
-async def memory_desk(
+async def memory_desk(  # noqa: PLR0913 (the desk app's own options, each a keyword)
     rules: Rules = RULES,
     *,
     listed: bool = True,
     push: bool = True,
     waiting: WaitingList | None = None,
     push_uow: UnitOfWorkFactory | None = None,
+    web_app: WebAppView | None = None,
 ) -> AsyncIterator[MemoryDesk]:
     """The desk app with a WaitingList (`listed`, or the given `waiting`) and, with `push`, a Web Push offer
-    (storing through `push_uow` when given)."""
+    (storing through `push_uow` when given) and the web app manifest (`web_app`, else the defaults)."""
     port = free_port()
     secret = secrets.token_urlsafe(24)
     idp = ScriptedIdp(f"http://127.0.0.1:{port}", CLIENT_ID, secret, f"{DESK_URL}/callback", GROUPS_CLAIM)
-    view = DeskView(DESK_RULE, DESK_URL, secrets.token_bytes(32), secrets.token_bytes(32), SESSION_MAX_AGE)
+    view = DeskView(
+        DESK_RULE,
+        DESK_URL,
+        secrets.token_bytes(32),
+        secrets.token_bytes(32),
+        SESSION_MAX_AGE,
+        web_app=web_app or WebAppView(),
+    )
     world = World(rules=rules)
     if waiting is None and listed:
         waiting = WaitingList(world.store.unit_of_work, rules, DESK_RULE)
