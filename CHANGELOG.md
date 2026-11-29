@@ -1,3 +1,10 @@
+## [0.7.0](https://github.com/mcurcio/tool-approvals/compare/v0.6.0...v0.7.0) (2026-11-29)
+
+### Features
+
+* **desk:** give the web app an id, an apple-touch-icon and an install hint ([41c0eb5](https://github.com/mcurcio/tool-approvals/commit/41c0eb589790deefbaf24192f6e7452d0ae1b45b)), closes [#13](https://github.com/mcurcio/tool-approvals/issues/13)
+* **desk:** serve a web app manifest so the desk can be installed for Web Push ([775c168](https://github.com/mcurcio/tool-approvals/commit/775c168e3472d772bca9c44fa02c0a7e5ad86d33)), closes [#13](https://github.com/mcurcio/tool-approvals/issues/13)
+
 ## [0.6.0](https://github.com/mcurcio/tool-approvals/compare/v0.5.0...v0.6.0) (2026-11-24)
 
 ### Features
