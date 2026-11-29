@@ -53,8 +53,9 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      # The release rules (.releaserc.json) through the pinned commit-analyzer: what each title type releases.
-      - run: node --test tests/release_rules.test.mjs
+      # The release rules (.releaserc.json) through the pinned commit-analyzer: what each title type releases; and
+      # the desk's push page script against a stand-in browser.
+      - run: node --test tests/release_rules.test.mjs tests/desk_push.test.mjs
       # The protobuf module (buf.yaml): lint STANDARD, canonical format, and no breaking change since the last release.
       - run: npx --no-install buf lint
       - run: npx --no-install buf format --diff --exit-code

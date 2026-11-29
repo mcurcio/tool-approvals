@@ -26,10 +26,11 @@ browser's subscription to /push/subscriptions (DELETE removes it), again on each
 renews it. Both requests are JSON (Content-Type application/json) and carry the push token (an HMAC over the
 session); without push these routes are 404.
 With push, the push page also links the web app manifest, GET /manifest.webmanifest, so the desk can be installed
-as a web app (on iOS and iPadOS, Web Push reaches only an installed one): start_url the push page, scope the
-desk's own base path, display standalone, and the configured icons (else the desk's own), each served at
-/icons/{index}. Neither needs a sign-in: a browser fetches the manifest without credentials, and they hold nothing
-of anyone's.
+as a web app (on iOS and iPadOS, Web Push reaches only an installed one): id and scope the desk's own base path,
+start_url the push page, display standalone, and the configured icons (else the desk's own), each served at
+/icons/{index}; the push page names one PNG of them its apple-touch-icon. Neither needs a sign-in: a browser
+fetches the manifest without credentials, and they hold nothing of anyone's. Where the browser offers no push
+(Safari in a tab on iOS), desk.js reveals the push page's hint to add the desk to the Home Screen instead.
 Every response carries a Content-Security-Policy from CONTENT_SECURITY_POLICY: PageKind.PUSH (first-party script,
 a worker, same-origin requests, the desk's own manifest and its icons) for the push page and the service worker's
 script when they are served (200), PageKind.PLAIN (no script at all) for every other response. The push page is
@@ -237,9 +238,11 @@ class _ContentSecurityPolicy:
 def _web_app_routes(desk: DeskView) -> list[BaseRoute]:
     """The web app manifest and its icons (the configured ones, else the desk's own), each at /icons/{index}."""
     base = desk.public_url.rstrip("/")
-    icons = desk.web_app.icons or pages.DEFAULT_ICONS
+    icons = pages.web_app_icons(desk.web_app)
     manifest = json.dumps(
         {
+            # The installed app's identity: the desk's base path, so it stays one app if start_url ever moves.
+            "id": f"{base}/",
             "name": desk.web_app.name,
             "short_name": desk.web_app.name,
             # The push page: the installed app opens where it can register for push. The scope is the desk's base
@@ -248,7 +251,7 @@ def _web_app_routes(desk: DeskView) -> list[BaseRoute]:
             "scope": f"{base}/",
             "display": "standalone",
             "icons": [
-                {"src": f"{base}{ICONS_PATH}/{index}", "sizes": icon.sizes, "type": icon.media_type}
+                {"src": _icon_url(base, index), "sizes": icon.sizes, "type": icon.media_type}
                 for index, icon in enumerate(icons)
             ],
         }
@@ -267,6 +270,10 @@ def _web_app_routes(desk: DeskView) -> list[BaseRoute]:
         Route(MANIFEST_PATH, manifest_route, methods=["GET"]),
         Route(f"{ICONS_PATH}/{{index:int}}", icon_route, methods=["GET"]),
     ]
+
+
+def _icon_url(base: str, index: int) -> str:
+    return f"{base}{ICONS_PATH}/{index}"
 
 
 async def _stylesheet(_request: Request) -> Response:
@@ -485,10 +492,12 @@ class _Desk:
             application_server_key=push.application_server_key,
             token=push_token(self._desk.form_key, sign_in.sid),
         )
+        touch_icon = pages.touch_icon(pages.web_app_icons(self._desk.web_app))
         page = pages.push_page(
             offer,
             stylesheet=f"{self._base}{STYLESHEET_PATH}",
             manifest=f"{self._base}{MANIFEST_PATH}",
+            touch_icon=None if touch_icon is None else _icon_url(self._base, touch_icon),
             list_page=self._page_url(_NEXT_LIST),
         )
         return HTMLResponse(page, headers=_NO_STORE)

@@ -107,6 +107,7 @@ iPhone or iPad this is how an approver gets notices (iOS and iPadOS 16.4 or late
 
 | Member | Value |
 |---|---|
+| `id` | The desk's base path, `<public_url>/`: the installed app keeps one identity even if `start_url` changes |
 | `name`, `short_name` | `desk.web_app.name` (default `Approvals`) |
 | `start_url` | The push page, `<public_url>/push`: the installed app opens where it can register for push |
 | `scope` | The desk's base path, `<public_url>/`: the list and a notice's review open inside the app too |
@@ -116,7 +117,8 @@ iPhone or iPad this is how an approver gets notices (iOS and iPadOS 16.4 or late
 The manifest and the icons need no sign-in (a browser fetches the manifest without credentials) and hold nothing
 of anyone's. Without a Web Push channel they answer 404, like the push page. The manifest's scope is wider than the
 service worker's (`/push/`), which still controls no page: the scope only decides which pages open inside the
-installed app.
+installed app. The push page also names one of the PNG icons its `apple-touch-icon` (the icon iOS puts on the Home
+Screen): the one closest to 180×180 at or above it, else the largest; with no PNG icon it names none.
 
 On an iPhone or iPad:
 
@@ -124,6 +126,9 @@ On an iPhone or iPad:
 2. Tap **Share**, then **Add to Home Screen**, and **Add**.
 3. Open the desk from its Home Screen icon (not from Safari) and sign in if asked.
 4. Tap **Notify this browser** and allow notifications when iOS asks.
+
+In a browser that offers no push (Safari in a tab on an iPhone or iPad, where push reaches only an installed web
+app), the push page shows no button but a hint: add the desk to the Home Screen and open it from there.
 
 Notices then arrive on that device for as long as the subscription lasts (above); opening the installed app's push
 page renews it.

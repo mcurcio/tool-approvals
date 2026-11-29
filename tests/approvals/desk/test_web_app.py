@@ -7,8 +7,11 @@ import struct
 from html.parser import HTMLParser
 from typing import Final
 
+import pytest
+
 from tests.approvals.desk.conftest import DESK_URL
 from tests.approvals.desk.memory_desk import memory_desk
+from tool_approvals.approvals.edges.desk import pages
 from tool_approvals.config.views import WebAppIconView, WebAppView
 
 MANIFEST: Final = f"{DESK_URL}/manifest.webmanifest"
@@ -16,22 +19,37 @@ PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
 
 
 class _Links(HTMLParser):
-    """Every <link rel=manifest> href on a page."""
+    """Every <link> href on a page by its rel, and the install hint's attributes."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.manifests: list[str] = []
+        self.links: dict[str, list[str]] = {}
+        self.install_hint: dict[str, str | None] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         fields = dict(attrs)
-        if tag == "link" and fields.get("rel") == "manifest" and fields.get("href"):
-            self.manifests.append(str(fields["href"]))
+        if tag == "link" and fields.get("rel") and fields.get("href"):
+            self.links.setdefault(str(fields["rel"]), []).append(str(fields["href"]))
+        if fields.get("id") == "push-install":
+            self.install_hint = fields
+
+
+def _parsed(page: str) -> _Links:
+    links = _Links()
+    links.feed(page)
+    return links
 
 
 def _manifest_links(page: str) -> list[str]:
-    links = _Links()
-    links.feed(page)
-    return links.manifests
+    return _parsed(page).links.get("manifest", [])
+
+
+def _touch_icons(page: str) -> list[str]:
+    return _parsed(page).links.get("apple-touch-icon", [])
+
+
+def _icon(sizes: str, media_type: str = "image/png") -> WebAppIconView:
+    return WebAppIconView(PNG_SIGNATURE, sizes, media_type)
 
 
 def _png_size(content: bytes) -> tuple[int, int]:
@@ -48,6 +66,7 @@ async def test_the_manifest_is_served_without_a_sign_in_as_application_manifest_
         assert "set-cookie" not in response.headers
         manifest = response.json()
         assert manifest == {
+            "id": f"{DESK_URL}/",
             "name": "Approvals",
             "short_name": "Approvals",
             "start_url": f"{DESK_URL}/push",
@@ -124,3 +143,61 @@ async def test_without_push_there_is_no_manifest_and_no_icons() -> None:
         browser = desk.person().browser
         for path in ("/manifest.webmanifest", "/icons/0"):
             assert (await browser.send("GET", f"{DESK_URL}{path}")).status_code == 404, path
+
+
+async def test_the_push_page_names_the_default_192_px_png_its_apple_touch_icon() -> None:
+    async with memory_desk() as desk:
+        person = desk.person()
+        push = await person.browser.visit(f"{DESK_URL}/push")
+        assert _touch_icons(push.text) == [f"{DESK_URL}/icons/0"]
+        icon = await person.browser.send("GET", f"{DESK_URL}/icons/0")
+        assert _png_size(icon.content) == (192, 192)
+        listing = await person.browser.visit(f"{DESK_URL}/approvals")
+        assert _touch_icons(listing.text) == []
+
+
+async def test_the_apple_touch_icon_is_the_configured_png_closest_to_180_px() -> None:
+    configured = WebAppView(
+        icons=(_icon("any", "image/svg+xml"), _icon("512x512"), _icon("152x152"), _icon("192x192 256x256"))
+    )
+    async with memory_desk(web_app=configured) as desk:
+        push = await desk.person().browser.visit(f"{DESK_URL}/push")
+        assert _touch_icons(push.text) == [f"{DESK_URL}/icons/3"]
+
+
+async def test_without_a_png_icon_the_push_page_names_no_apple_touch_icon() -> None:
+    configured = WebAppView(icons=(_icon("any", "image/svg+xml"),))
+    async with memory_desk(web_app=configured) as desk:
+        push = await desk.person().browser.visit(f"{DESK_URL}/push")
+        assert push.status_code == 200
+        assert _touch_icons(push.text) == []
+        assert _manifest_links(push.text) == [MANIFEST]
+
+
+@pytest.mark.parametrize(
+    ("icons", "chosen"),
+    [
+        ((_icon("192x192"), _icon("512x512")), 0),
+        ((_icon("512x512"), _icon("180x180")), 1),  # exactly 180 is closest
+        ((_icon("120x120"), _icon("152x152"), _icon("any")), 1),  # none big enough: the largest
+        ((_icon("120x120 1024x1024"), _icon("256x256")), 1),  # each listed size counts
+        ((_icon("any"),), 0),  # a PNG of unknown size is still a PNG
+        ((_icon("512x512", "image/webp"), _icon("100x100")), 1),  # only a PNG
+        ((_icon("any", "image/svg+xml"),), None),
+        ((), None),
+    ],
+)
+def test_the_touch_icon_choice(icons: tuple[WebAppIconView, ...], chosen: int | None) -> None:
+    assert pages.touch_icon(icons) == chosen
+
+
+async def test_the_push_page_carries_a_hidden_install_hint_for_a_browser_without_push() -> None:
+    # desk.js reveals it where the browser has no PushManager or Notification (tests/desk_push.test.mjs); in the
+    # page it starts hidden, as plain text, so a browser that can push never shows it.
+    async with memory_desk() as desk:
+        push = await desk.person().browser.visit(f"{DESK_URL}/push")
+        hint = _parsed(push.text).install_hint
+        assert hint is not None
+        assert "hidden" in hint
+        assert "add the desk to the Home Screen and open it from there to turn on notices" in push.text
+        assert "<script>" not in push.text
