@@ -1,5 +1,7 @@
 {% extends "base.html" %}
-{% block head %}<script src="{{ push.script }}" defer></script>
+{% block head %}<link rel="manifest" href="{{ manifest }}">
+{% if touch_icon %}<link rel="apple-touch-icon" href="{{ touch_icon }}">
+{% endif %}<script src="{{ push.script }}" defer></script>
 {% endblock %}
 {% block main %}
 <h1>{{ title }}</h1>
@@ -9,6 +11,7 @@
 <button type="button" id="push-off" hidden>Stop notifying this browser</button>
 </p>
 <p id="push-status" role="status"></p>
+<p id="push-install" hidden>This browser cannot get notices here. On an iPhone or iPad, add the desk to the Home Screen and open it from there to turn on notices.</p>
 </section>
 {% if list_page %}
 <p><a href="{{ list_page }}">Waiting for your answer</a></p>

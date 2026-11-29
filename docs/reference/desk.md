@@ -99,6 +99,40 @@ a notification for `approval.waiting` with a link to the review, replaces it (th
 Without a Web Push channel these routes, the push page and both scripts answer 404, and the list does not link
 the push page.
 
+### Installing the desk as a web app
+
+The push page links a web app manifest, `GET /manifest.webmanifest` (`application/manifest+json`), so a browser
+can install the desk as an app. iOS and iPadOS deliver Web Push only to a web app added to the Home Screen, so on an
+iPhone or iPad this is how an approver gets notices (iOS and iPadOS 16.4 or later).
+
+| Member | Value |
+|---|---|
+| `id` | The desk's base path, `<public_url>/`: the installed app keeps one identity even if `start_url` changes |
+| `name`, `short_name` | `desk.web_app.name` (default `Approvals`) |
+| `start_url` | The push page, `<public_url>/push`: the installed app opens where it can register for push |
+| `scope` | The desk's base path, `<public_url>/`: the list and a notice's review open inside the app too |
+| `display` | `standalone` |
+| `icons` | `desk.web_app.icons`, each served by the desk at `/icons/<n>`; without any, the desk's own (a check mark, PNG, 192×192 and 512×512) |
+
+The manifest and the icons need no sign-in (a browser fetches the manifest without credentials) and hold nothing
+of anyone's. Without a Web Push channel they answer 404, like the push page. The manifest's scope is wider than the
+service worker's (`/push/`), which still controls no page: the scope only decides which pages open inside the
+installed app. The push page also names one of the PNG icons its `apple-touch-icon` (the icon iOS puts on the Home
+Screen): the one closest to 180×180 at or above it, else the largest; with no PNG icon it names none.
+
+On an iPhone or iPad:
+
+1. Open the desk's push page, `<public_url>/push`, in Safari and sign in.
+2. Tap **Share**, then **Add to Home Screen**, and **Add**.
+3. Open the desk from its Home Screen icon (not from Safari) and sign in if asked.
+4. Tap **Notify this browser** and allow notifications when iOS asks.
+
+In a browser that offers no push (Safari in a tab on an iPhone or iPad, where push reaches only an installed web
+app), the push page shows no button but a hint: add the desk to the Home Screen and open it from there.
+
+Notices then arrive on that device for as long as the subscription lasts (above); opening the installed app's push
+page renews it.
+
 ## What the desk checks in the ID token
 
 The desk uses the authorization code flow with PKCE (S256), a `nonce` and `state`, scope `openid`, and
@@ -143,7 +177,7 @@ Map each `acr` value your provider issues to a level in `assurance`, weakest fir
 | Form token | An HMAC with `desk.form_key` over the session, the ticket and the shown digest: the CSRF defence, and the binding of an answer to the page that showed it |
 | Both keys | At least 32 bytes each, separate, and the same on every replica |
 | HTTPS | The cookie is `Secure`, so serve `public_url` over HTTPS: a TLS-terminating proxy in front of the plain-HTTP approvers listener |
-| Content-Security-Policy | Per page. The push page (`/push`) and the service worker's script (`/push/desk-sw.js`), when served: `default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, so the page runs only the desk's own scripts (never inline script or another origin's) and they reach only the desk. Every other response, the review page, the answer and the list included: `default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, which runs no script at all. The review page holds no script |
+| Content-Security-Policy | Per page. The push page (`/push`) and the service worker's script (`/push/desk-sw.js`), when served: `default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; manifest-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, so the page runs only the desk's own scripts (never inline script or another origin's), they reach only the desk, and the page loads only the desk's own manifest and icons (a manifest's icons are fetched under its page's `img-src`). Every other response, the review page, the answer, the list, the manifest and the icons included: `default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, which runs no script and links no manifest. The review page holds no script |
 
 Every answer is stored with the surface, the approver's subject, the group through which they qualified, the
 level the surface vouched, and the sign-in moment.

@@ -25,9 +25,16 @@ worker /push/desk-sw.js under its default scope /push/ (so it controls no review
 browser's subscription to /push/subscriptions (DELETE removes it), again on each visit while subscribed, which
 renews it. Both requests are JSON (Content-Type application/json) and carry the push token (an HMAC over the
 session); without push these routes are 404.
+With push, the push page also links the web app manifest, GET /manifest.webmanifest, so the desk can be installed
+as a web app (on iOS and iPadOS, Web Push reaches only an installed one): id and scope the desk's own base path,
+start_url the push page, display standalone, and the configured icons (else the desk's own), each served at
+/icons/{index}; the push page names one PNG of them its apple-touch-icon. Neither needs a sign-in: a browser
+fetches the manifest without credentials, and they hold nothing of anyone's. Where the browser offers no push
+(Safari in a tab on iOS), desk.js reveals the push page's hint to add the desk to the Home Screen instead.
 Every response carries a Content-Security-Policy from CONTENT_SECURITY_POLICY: PageKind.PUSH (first-party script,
-a worker, same-origin requests) for the push page and the service worker's script when they are served (200),
-PageKind.PLAIN (no script at all) for every other response. The push page is the only one that loads a script.
+a worker, same-origin requests, the desk's own manifest and its icons) for the push page and the service worker's
+script when they are served (200), PageKind.PLAIN (no script at all) for every other response. The push page is
+the only one that loads a script, and the only one that links the manifest.
 """
 
 import base64
@@ -74,17 +81,21 @@ class PageKind(StrEnum):
     """Which Content-Security-Policy a desk response carries."""
 
     PLAIN = "plain"  # every response but the two below: no script at all
-    PUSH = "push"  # the push page and the service worker's script: first-party script, a worker, same-origin requests
+    # The push page and the service worker's script: first-party script, a worker, same-origin requests, and the
+    # desk's own manifest and icons.
+    PUSH = "push"
 
 
 _POLICY_START: Final = ("default-src 'none'",)
 _SCRIPTS: Final = ("script-src 'self'", "worker-src 'self'", "connect-src 'self'")
+# The push page links the manifest; the browser fetches its icons under the page's img-src.
+_WEB_APP: Final = ("manifest-src 'self'", "img-src 'self'")
 _POLICY_REST: Final = ("style-src 'self'", "form-action 'self'", "frame-ancestors 'none'", "base-uri 'none'")
 # The desk's one home for its policies. Never 'unsafe-inline' or another origin: the push page's values travel as
 # data attributes, and its scripts are the package's own.
 CONTENT_SECURITY_POLICY: Final[Mapping[PageKind, str]] = {
     PageKind.PLAIN: "; ".join((*_POLICY_START, *_POLICY_REST)),
-    PageKind.PUSH: "; ".join((*_POLICY_START, *_SCRIPTS, *_POLICY_REST)),
+    PageKind.PUSH: "; ".join((*_POLICY_START, *_SCRIPTS, *_WEB_APP, *_POLICY_REST)),
 }
 SESSION_COOKIE: Final = "desk_session"
 STYLESHEET_PATH: Final = "/desk.css"
@@ -96,6 +107,9 @@ PUSH_PATH: Final = "/push"
 SERVICE_WORKER_SCOPE: Final = f"{PUSH_PATH}/"
 SERVICE_WORKER_PATH: Final = f"{SERVICE_WORKER_SCOPE}desk-sw.js"
 SUBSCRIPTIONS_PATH: Final = "/push/subscriptions"
+MANIFEST_PATH: Final = "/manifest.webmanifest"
+ICONS_PATH: Final = "/icons"
+MANIFEST_MEDIA_TYPE: Final = "application/manifest+json"
 # The paths whose served (200) responses carry PageKind.PUSH: the push page and the service worker's script.
 _SCRIPTED: Final = frozenset({PUSH_PATH, SERVICE_WORKER_PATH})
 JAVASCRIPT: Final = "text/javascript"  # RFC 9239
@@ -165,6 +179,7 @@ def desk_app(  # noqa: PLR0913, PLR0917 (milestone 3 adds the list and push)
             Route(SERVICE_WORKER_PATH, _service_worker, methods=["GET"]),
             Route(SUBSCRIPTIONS_PATH, functools.partial(routes.subscribe, push), methods=["POST"]),
             Route(SUBSCRIPTIONS_PATH, functools.partial(routes.unsubscribe, push), methods=["DELETE"]),
+            *_web_app_routes(desk),
         ]
     return Starlette(
         routes=served,
@@ -218,6 +233,47 @@ class _ContentSecurityPolicy:
             await send(message)
 
         await self._app(scope, receive, with_policy)
+
+
+def _web_app_routes(desk: DeskView) -> list[BaseRoute]:
+    """The web app manifest and its icons (the configured ones, else the desk's own), each at /icons/{index}."""
+    base = desk.public_url.rstrip("/")
+    icons = pages.web_app_icons(desk.web_app)
+    manifest = json.dumps(
+        {
+            # The installed app's identity: the desk's base path, so it stays one app if start_url ever moves.
+            "id": f"{base}/",
+            "name": desk.web_app.name,
+            "short_name": desk.web_app.name,
+            # The push page: the installed app opens where it can register for push. The scope is the desk's base
+            # path, so the list and a notice's review open inside the app too.
+            "start_url": f"{base}{PUSH_PATH}",
+            "scope": f"{base}/",
+            "display": "standalone",
+            "icons": [
+                {"src": _icon_url(base, index), "sizes": icon.sizes, "type": icon.media_type}
+                for index, icon in enumerate(icons)
+            ],
+        }
+    ).encode()
+
+    async def manifest_route(_request: Request) -> Response:
+        return Response(manifest, media_type=MANIFEST_MEDIA_TYPE)
+
+    async def icon_route(request: Request) -> Response:
+        index: int = request.path_params["index"]
+        if index >= len(icons):
+            raise HTTPException(404, "No such icon.")
+        return Response(icons[index].content, media_type=icons[index].media_type)
+
+    return [
+        Route(MANIFEST_PATH, manifest_route, methods=["GET"]),
+        Route(f"{ICONS_PATH}/{{index:int}}", icon_route, methods=["GET"]),
+    ]
+
+
+def _icon_url(base: str, index: int) -> str:
+    return f"{base}{ICONS_PATH}/{index}"
 
 
 async def _stylesheet(_request: Request) -> Response:
@@ -436,7 +492,14 @@ class _Desk:
             application_server_key=push.application_server_key,
             token=push_token(self._desk.form_key, sign_in.sid),
         )
-        page = pages.push_page(offer, stylesheet=f"{self._base}{STYLESHEET_PATH}", list_page=self._page_url(_NEXT_LIST))
+        touch_icon = pages.touch_icon(pages.web_app_icons(self._desk.web_app))
+        page = pages.push_page(
+            offer,
+            stylesheet=f"{self._base}{STYLESHEET_PATH}",
+            manifest=f"{self._base}{MANIFEST_PATH}",
+            touch_icon=None if touch_icon is None else _icon_url(self._base, touch_icon),
+            list_page=self._page_url(_NEXT_LIST),
+        )
         return HTMLResponse(page, headers=_NO_STORE)
 
     def _page_url(self, page: str) -> str | None:

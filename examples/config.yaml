@@ -155,6 +155,9 @@ approvals: # `approvals migrate` reads only approvals.database
     public_url: https://approvals.example.com
     session_key: { file: /run/secrets/desk-session-key } # at least 32 bytes
     form_key: { file: /run/secrets/desk-form-key } # at least 32 bytes, separate from the session key
+    web_app: # the web app manifest the push page links, so the desk can be installed (Web Push on iOS needs it)
+      name: Approvals # default; the installed app's name
+      icons: [] # default: the desk's own; each { file: PATH, sizes: 192x192, type: image/png }
   delivery:
     attempt_timeout: 5s # default; one webhook or push attempt
     give_up_after: 24h # default; a paused channel dead-letters an event older than this (retention is at least it)

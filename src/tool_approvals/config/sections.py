@@ -365,11 +365,33 @@ class Idp(Section):
     groups_claim: Text = "groups"
 
 
+DEFAULT_WEB_APP_NAME: Final = "Approvals"
+# A manifest icon's `sizes` (one or more WIDTHxHEIGHT, or `any`) and `type` (an image media type).
+IconSizes = Annotated[str, StringConstraints(pattern=r"^(any|[1-9][0-9]*x[1-9][0-9]*( [1-9][0-9]*x[1-9][0-9]*)*)$")]
+ImageType = Annotated[str, StringConstraints(pattern=r"^image/[a-z0-9][a-z0-9.+-]*$")]
+
+
+class WebAppIcon(Section):
+    """One icon of the desk's web app manifest: a file the desk reads when it starts and serves itself."""
+
+    file: FilePath
+    sizes: IconSizes
+    type: ImageType = "image/png"
+
+
+class WebApp(Section):
+    """What the desk's web app manifest names: the installed app's name and icons. No icons: the desk's own."""
+
+    name: Text = DEFAULT_WEB_APP_NAME
+    icons: tuple[WebAppIcon, ...] = ()
+
+
 class Desk(Section):
     surface: Text  # a native surface's name
     public_url: Text
     session_key: Secret
     form_key: Secret
+    web_app: WebApp = WebApp()
 
 
 class Delivery(Section):

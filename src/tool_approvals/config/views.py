@@ -13,6 +13,7 @@ from typing import Final, Literal
 from tool_approvals.config.errors import ConfigError
 from tool_approvals.config.file import ConfigFile
 from tool_approvals.config.sections import (
+    DEFAULT_WEB_APP_NAME,
     NO_APPROVAL,
     Approvals,
     ApprovalsClient,
@@ -30,6 +31,7 @@ from tool_approvals.config.sections import (
     Surface,
     Wait,
     WaitRoute,
+    WebApp,
     WebhookChannel,
     WebPushChannel,
 )
@@ -184,12 +186,28 @@ class IdpView:
 
 
 @dataclass(frozen=True, slots=True)
+class WebAppIconView:
+    content: bytes  # the icon file's bytes, read when the command starts
+    sizes: str  # the manifest's `sizes`: WIDTHxHEIGHT, space-separated, or `any`
+    media_type: str  # the manifest's `type`, and the Content-Type it is served with
+
+
+@dataclass(frozen=True, slots=True)
+class WebAppView:
+    """What the desk's web app manifest names. No icons: the desk's own."""
+
+    name: str = DEFAULT_WEB_APP_NAME
+    icons: tuple[WebAppIconView, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class DeskView:
     surface: SurfaceRule  # a native surface; config refuses any other
     public_url: str
     session_key: bytes  # at least 32 bytes; whoever holds it can mint a qualifying session
     form_key: bytes  # at least 32 bytes; separate from the session key
     session_max_age: timedelta  # the floor's max_sign_in_age: no older sign-in can answer, so no cookie lives longer
+    web_app: WebAppView = field(default_factory=WebAppView, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,6 +380,7 @@ def approvals_view(cfg: ConfigFile, env: Mapping[str, str]) -> ApprovalsView:
     form_key = secrets.key(approvals.desk.form_key, "approvals.desk.form_key")
     if session_key and session_key == form_key:
         secrets.problem("approvals.desk.form_key: the same as approvals.desk.session_key; they must be separate")
+    web_app = _web_app(approvals.desk.web_app, secrets)
     secrets.raise_problems()
     rules = _surface_rules(surfaces)
     return ApprovalsView(
@@ -380,6 +399,7 @@ def approvals_view(cfg: ConfigFile, env: Mapping[str, str]) -> ApprovalsView:
             session_key=session_key,
             form_key=form_key,
             session_max_age=floor.max_sign_in_age,
+            web_app=web_app,
         ),
         scale=_scale(levels),
         floor=floor.kernel(),
@@ -496,6 +516,23 @@ def _standard_webhooks_secret(secret: str) -> bool:
         return bool(base64.b64decode(secret.removeprefix(WHSEC_PREFIX), validate=True))
     except binascii.Error:
         return False
+
+
+def _web_app(web_app: WebApp, secrets: _Secrets) -> WebAppView:
+    """The desk's web app, each configured icon's file read (its bytes as they are: an icon is not a secret, and
+    no line break is trimmed); a file that cannot be read or is empty is a problem."""
+    icons: list[WebAppIconView] = []
+    for index, icon in enumerate(web_app.icons):
+        where = f"approvals.desk.web_app.icons[{index}].file"
+        try:
+            content = icon.file.read_bytes()
+        except OSError as unreadable:
+            secrets.problem(f"{where}: cannot read the file {icon.file}: {unreadable.strerror}")
+            continue
+        if not content:
+            secrets.problem(f"{where}: the file {icon.file} is empty")
+        icons.append(WebAppIconView(content, icon.sizes, icon.type))
+    return WebAppView(web_app.name, tuple(icons))
 
 
 def _kind_of(surfaces: tuple[Surface, ...], name: SurfaceName) -> str:

@@ -4,7 +4,15 @@
 
 (() => {
   const section = document.getElementById("push");
-  if (!section || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+  if (!section) {
+    return;
+  }
+  // No push here (iOS Safari offers it only to a web app opened from the Home Screen): show how to get it.
+  if (!("PushManager" in window) || !("Notification" in window)) {
+    document.getElementById("push-install").hidden = false;
+    return;
+  }
+  if (!("serviceWorker" in navigator)) {
     return;
   }
   const on = document.getElementById("push-on");

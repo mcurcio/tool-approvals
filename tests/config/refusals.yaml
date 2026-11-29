@@ -431,3 +431,31 @@
 - name: an ext_mcp attribute with an empty key path
   set: { gate.ext_mcp.attributes.tenant: [] }
   expect: ["gate.ext_mcp.attributes.tenant: Tuple should have at least 1 item"]
+
+- name: a web app icon's sizes not WIDTHxHEIGHT
+  set: { approvals.desk.web_app.icons: [{ file: /path/to/icon.png, sizes: "192" }] }
+  expect: ["approvals.desk.web_app.icons[0].sizes: String should match pattern"]
+
+- name: a web app icon's type not an image
+  set: { approvals.desk.web_app.icons: [{ file: /path/to/icon.png, sizes: 192x192, type: text/html }] }
+  expect: ["approvals.desk.web_app.icons[0].type: String should match pattern"]
+
+- name: an empty web app name
+  set: { approvals.desk.web_app.name: "" }
+  expect: ["approvals.desk.web_app.name: String should have at least 1 character"]
+
+- name: an unreadable web app icon
+  command: approvals
+  delete: [channels]
+  set:
+    approvals.database.dsn: { env: DSN }
+    approvals.idp.client_secret: { env: IDP_SECRET }
+    approvals.desk.session_key: { env: SESSION_KEY }
+    approvals.desk.form_key: { env: FORM_KEY }
+    approvals.desk.web_app.icons: [{ file: /path/to/absent-icon.png, sizes: 192x192 }]
+  env:
+    DSN: postgresql://approvals@db.example.com/approvals
+    IDP_SECRET: idp-secret
+    SESSION_KEY: "0123456789abcdef0123456789abcdef"
+    FORM_KEY: "fedcba9876543210fedcba9876543210"
+  expect: ["approvals.desk.web_app.icons[0].file: cannot read the file /path/to/absent-icon.png"]
