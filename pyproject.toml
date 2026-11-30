@@ -84,8 +84,9 @@ ban-relative-imports = "all"
 [tool.mypy]
 strict = true
 python_version = "3.13"
-files = ["src", "tests", "scripts"]
-mypy_path = "src"
+files = ["src", "tests", "scripts", "plugins/claude-code/scripts"]
+# The Claude Code plugin's scripts are plain modules beside each other, as the plugin runs them.
+mypy_path = "src:plugins/claude-code/scripts"
 warn_unreachable = true
 
 # xds-protos ships Envoy's ext_authz messages and stubs without type information (nothing is vendored), and
@@ -101,6 +102,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["plugins/claude-code/scripts"]  # the plugin's scripts import each other as plain modules
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 xfail_strict = true
 timeout = 60

@@ -37,7 +37,8 @@ principal can wait only on its own tickets, and read only its own waits.
 ## A held call
 
 Without Tasks, the call is held open until the Approval has an outcome, for at most `wait.max_hold` (default
-15 minutes). The result's text tells the agent what to do next, and `structuredContent` carries the state:
+15 minutes). The result's text tells the agent what to do next, and `structuredContent` carries the state (and, for
+`still-waiting` alone, its `cause`), for example `{"state": "still-waiting", "cause": "hold-ended"}`:
 
 | `state` | The agent is told |
 |---|---|
@@ -45,9 +46,11 @@ Without Tasks, the call is held open until the Approval has an outcome, for at m
 | `refused` | A person refused (their comment, if any, quoted); calling again is refused while their answer stands |
 | `expired` | No answer in time, or the yes was not used in time: call again to ask afresh |
 | `used` | The approval was already used: call again to ask for a new approval |
-| `still-waiting` | No answer yet and this wait has ended (`max_hold` passed, the server is stopping, or a newer wait on the same ticket replaced it): wait again with the same ticket |
+| `still-waiting`, `cause: hold-ended` | No answer yet and the hold has ended (`max_hold` passed, or the server is stopping): wait again with the same ticket |
+| `still-waiting`, `cause: replaced` | No answer yet, and a newer wait on the same ticket replaced this one: that wait reports the answer, so waiting again here would only end it in turn |
 
-Each principal holds at most one live wait per ticket (a new one ends the old with `still-waiting`) and at most
+Each principal holds at most one live wait per ticket (a new one ends the old with `still-waiting`, cause `replaced`)
+and at most
 `approvals.caps.live_waits_per_principal` live waits in all. When no wait can be opened (an unknown ticket,
 another principal's ticket, words too long, too many waits, Approvals unreachable or not configured) the result has
 `isError: true` and says why and whether waiting again can help. Another principal's ticket gets exactly the

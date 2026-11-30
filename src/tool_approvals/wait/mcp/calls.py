@@ -84,11 +84,12 @@ def wait_call(
 
 
 def report_result(report: WaitReport) -> CallToolResult:
-    """A wait's report as the tool's result: next_step's words, and the state as structured content."""
-    return CallToolResult(
-        content=[TextContent(type="text", text=next_step(report))],
-        structured_content={"state": report.state.value},
-    )
+    """A wait's report as the tool's result: next_step's words, and the state (with a still-waiting report's cause)
+    as structured content."""
+    structured = {"state": report.state.value}
+    if report.cause is not None:
+        structured["cause"] = report.cause.value
+    return CallToolResult(content=[TextContent(type="text", text=next_step(report))], structured_content=structured)
 
 
 def refused_result(text: str) -> CallToolResult:

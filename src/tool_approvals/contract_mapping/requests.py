@@ -26,6 +26,7 @@ from tool_approvals.kernel.requests import (
     Refused,
     Rejected,
     RequestResult,
+    StillWaitingCause,
     Ticketed,
     TicketError,
     TooManyWaits,
@@ -66,6 +67,10 @@ _WAIT_STATUSES: Final[Mapping[WaitState, str]] = {
     WaitState.STILL_WAITING: "still_waiting",
     WaitState.UNKNOWN_WAIT: "unknown_wait",
 }
+_STILL_WAITING_CAUSES: Final[Mapping[StillWaitingCause, requests_pb2.StillWaiting.Cause.ValueType]] = {
+    StillWaitingCause.HOLD_ENDED: requests_pb2.StillWaiting.CAUSE_HOLD_ENDED,
+    StillWaitingCause.REPLACED: requests_pb2.StillWaiting.CAUSE_REPLACED,
+}
 
 
 def _inverse[K, V](table: Mapping[K, V]) -> Mapping[V, K]:
@@ -79,6 +84,11 @@ _REJECT_REASON_OF: Final = _inverse(_REJECT_REASONS)
 _TICKET_ERROR_OF: Final = _inverse(_TICKET_ERRORS)
 _WORDS_ERROR_OF: Final = _inverse(_WORDS_ERRORS)
 _WAIT_STATE_OF: Final = _inverse(_WAIT_STATUSES)
+# An Approvals that predates the cause sends none, and replacing is the only way it ends a wait still waiting.
+_STILL_WAITING_CAUSE_OF: Final = {
+    **_inverse(_STILL_WAITING_CAUSES),
+    requests_pb2.StillWaiting.CAUSE_UNSPECIFIED: StillWaitingCause.REPLACED,
+}
 
 
 class UnknownReply(Exception):
@@ -136,6 +146,8 @@ def await_outcome_response(report: WaitReport) -> requests_pb2.AwaitOutcomeRespo
     message = requests_pb2.AwaitOutcomeResponse(bound=True)
     if report.state is WaitState.REFUSED:
         message.refused.CopyFrom(refused_message(Refused(report.comment)))
+    elif report.cause is not None:  # exactly the still-waiting reports
+        message.still_waiting.cause = _STILL_WAITING_CAUSES[report.cause]
     else:
         getattr(message, _WAIT_STATUSES[report.state]).SetInParent()
     if report.opened_at is not None:
@@ -223,6 +235,11 @@ def wait_report(reply: requests_pb2.AwaitOutcomeResponse) -> WaitReport:
         opened_at=_moment(reply.opened_at) if reply.HasField("opened_at") else None,
         updated_at=_moment(reply.updated_at) if reply.HasField("updated_at") else None,
         ttl=_duration(reply.ttl) if reply.HasField("ttl") else None,
+        cause=(
+            _known(_STILL_WAITING_CAUSE_OF, reply.still_waiting.cause, "still-waiting cause")
+            if state is WaitState.STILL_WAITING
+            else None
+        ),
     )
 
 

@@ -13,7 +13,7 @@ from typing import Final, Self
 from tool_approvals.approvals.domain.answer import Answer, Issue, Verdict
 from tool_approvals.kernel.calls import CallIdentity, shown_digest
 from tool_approvals.kernel.names import CallerName, Digest, Principal, SurfaceName, Ticket
-from tool_approvals.kernel.requests import Claimed, NotApproved, TicketError, WaitReport, WaitState
+from tool_approvals.kernel.requests import Claimed, NotApproved, StillWaitingCause, TicketError, WaitReport, WaitState
 from tool_approvals.kernel.requirements import (
     AnswerError,
     AnswerFacts,
@@ -244,7 +244,8 @@ class Approval:
         return wait
 
     def report(self, wait: Wait, now: datetime) -> WaitReport:
-        """The wait's report; ttl = answer deadline + use window - the wait's opened_at."""
+        """The wait's report; ttl = answer deadline + use window - the wait's opened_at. A wait ends STILL_WAITING
+        here only when a newer wait replaced it (`open_wait`), so that is its cause."""
         state = WaitState.WAITING if wait.outcome is None else wait.outcome
         return WaitReport(
             state=state,
@@ -252,6 +253,7 @@ class Approval:
             opened_at=wait.opened_at,
             updated_at=wait.updated_at,
             ttl=self.answer_deadline + self.requirement.use_window - wait.opened_at,
+            cause=StillWaitingCause.REPLACED if state is WaitState.STILL_WAITING else None,
         )
 
     def blocks_request(self, now: datetime) -> bool:

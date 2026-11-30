@@ -183,7 +183,7 @@ The wait is not part of the Check API (no gateway hook calls it): it is the wait
 | `refused` | A person said no (optional quoted comment) |
 | `expired` | No answer by the deadline, or the yes was not used in time |
 | `used` | The yes was already spent before this wait opened |
-| `still-waiting` | The hold limit passed, the server is stopping, or a newer wait replaced this one: call again |
+| `still-waiting` | No outcome yet, and this wait is over. Its cause: `hold-ended` (the hold limit passed or the server is stopping: call again) or `replaced` (a newer wait on the ticket took over: that wait reports the outcome) |
 | `cancelled` | The wait was cancelled (milestone 4); the Approval stands |
 
 As a **Wait Task**: `working` while Waiting; `completed` with the outcome as the tool result (a refusal is a normal

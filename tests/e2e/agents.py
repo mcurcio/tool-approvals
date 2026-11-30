@@ -11,6 +11,7 @@ from joserfc.jwk import ECKey
 
 ISSUER: Final = "https://agents.e2e.test"
 AUDIENCE: Final = "tool-approvals-e2e"
+WAITER_AUDIENCE: Final = "tool-approvals-e2e-waiter"  # the waiter route's own audience: a token that only waits
 _KID: Final = "e2e-agents"
 _LIFETIME_S: Final = 3600
 
@@ -22,10 +23,10 @@ class AgentKeys:
     def write_jwks(self, path: Path) -> None:
         path.write_text(json.dumps({"keys": [self._key.as_dict(private=False)]}))
 
-    def token(self, principal: str | None) -> str:
-        """A valid token for `principal`; None leaves `sub` out (a token that attests no principal)."""
+    def token(self, principal: str | None, audience: str = AUDIENCE) -> str:
+        """A valid token for `principal` and `audience`; None leaves `sub` out (a token that attests no principal)."""
         now = int(time.time())
-        claims: dict[str, object] = {"iss": ISSUER, "aud": AUDIENCE, "iat": now, "exp": now + _LIFETIME_S}
+        claims: dict[str, object] = {"iss": ISSUER, "aud": audience, "iat": now, "exp": now + _LIFETIME_S}
         if principal is not None:
             claims["sub"] = principal
         return jwt.encode({"alg": "ES256", "kid": _KID}, claims, self._key)

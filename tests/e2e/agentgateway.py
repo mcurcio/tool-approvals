@@ -16,6 +16,10 @@ route's tasks/get: the wait target's own request transformation sets it, from th
 guardrail's principal comes from, on every message agentgateway sends that target (a set replaces every copy the
 client sent; a failed expression removes the header, so the wait server refuses). The route removes it from
 every request first, so no other target sees a copy the client sent, tools/call or not.
+
+With a waiter audience, a second listener on a port of its own serves the waiter route: the wait target alone,
+configured as on the agents' route, behind a jwtAuth that accepts only the waiter audience. A waiter token can then
+wait, as its principal, and do nothing else, and an agent's token cannot reach this route at all.
 """
 
 from collections.abc import Mapping
@@ -28,6 +32,7 @@ IMAGE: Final = (  # pinned by digest, as compose.yaml runs it
     "ghcr.io/agentgateway/agentgateway:v1.7.0@sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b"
 )
 PORT: Final = 3000
+WAITER_PORT: Final = 3001  # the waiter route's listener
 READINESS_PORT: Final = 15021
 READINESS_PATH: Final = "/healthz/ready"
 MCP_PATH: Final = "/mcp"
@@ -58,38 +63,58 @@ def guardrail_processor(hook: Hook, principal_key: str, attributes: Mapping[str,
     }
 
 
+def _wait_target(wait: WaitTarget) -> dict[str, object]:
+    """The wait server as a target: TLS and its bearer, a request timeout above max_hold, and the attested principal
+    written on every message."""
+    return {
+        "name": wait.server,
+        "mcp": {"host": wait.url},
+        "policies": {
+            "backendTLS": {"root": wait.ca_file},
+            "backendAuth": {"key": wait.bearer},
+            "http": {"requestTimeout": _seconds(wait.request_timeout)},
+            "transformations": {"request": {"set": {wait.principal_header: PRINCIPAL}}},
+        },
+    }
+
+
+def _jwt_auth(agents: AgentJwt, audience: str) -> dict[str, object]:
+    return {
+        "mode": "strict",
+        "providers": [{"issuer": agents.issuer, "audiences": [audience], "jwks": {"file": agents.jwks_file}}],
+    }
+
+
+def waiter_route(wait: WaitTarget, agents: AgentJwt, audience: str) -> dict[str, object]:
+    """The waiter route: the wait target alone, behind a jwtAuth accepting only `audience`, the client's copy of the
+    principal header removed first. No guardrail: the route reaches nothing the gate judges."""
+    return {
+        "name": "waiter",
+        "matches": [{"path": {"exact": MCP_PATH}}],
+        "backends": [{"mcp": {"targets": [_wait_target(wait)], "prefixMode": "always"}}],
+        "policies": {
+            "jwtAuth": _jwt_auth(agents, audience),
+            "transformations": {"request": {"remove": [wait.principal_header]}},
+        },
+    }
+
+
 def config(
     *,
     servers: Mapping[str, str],
     agents: AgentJwt,
     guardrail: tuple[Hook, str, Mapping[str, str]] | None,
     wait: WaitTarget | None,
+    waiter_audience: str | None = None,
 ) -> dict[str, object]:
     """The whole file. `servers`: route name to MCP URL. `guardrail`: the gate's ext_mcp hook, the metadata key the
     gate reads the principal from (`gate.ext_mcp.principal_key`) and the attribute metadata
-    (`guardrail_processor`); None runs no guardrail."""
+    (`guardrail_processor`); None runs no guardrail. `waiter_audience`, with `wait`: serve the waiter route on
+    WAITER_PORT for tokens of that audience."""
     targets: list[dict[str, object]] = [{"name": name, "mcp": {"host": url}} for name, url in servers.items()]
     if wait is not None:
-        targets.append(
-            {
-                "name": wait.server,
-                "mcp": {"host": wait.url},
-                "policies": {
-                    "backendTLS": {"root": wait.ca_file},
-                    "backendAuth": {"key": wait.bearer},
-                    "http": {"requestTimeout": _seconds(wait.request_timeout)},
-                    "transformations": {"request": {"set": {wait.principal_header: PRINCIPAL}}},
-                },
-            }
-        )
-    policies: dict[str, object] = {
-        "jwtAuth": {
-            "mode": "strict",
-            "providers": [
-                {"issuer": agents.issuer, "audiences": [agents.audience], "jwks": {"file": agents.jwks_file}}
-            ],
-        }
-    }
+        targets.append(_wait_target(wait))
+    policies: dict[str, object] = {"jwtAuth": _jwt_auth(agents, agents.audience)}
     if guardrail is not None:
         hook, principal_key, attributes = guardrail
         # The gate's processor is the last one: any other processor goes before it.
@@ -103,7 +128,13 @@ def config(
         "backends": [{"mcp": {"targets": targets, "prefixMode": "always"}}],
         "policies": policies,
     }
+    binds: list[dict[str, object]] = [
+        {"port": PORT, "listeners": [{"name": "agents", "protocol": "HTTP", "routes": [route]}]}
+    ]
+    if wait is not None and waiter_audience is not None:
+        listener = {"name": "waiter", "protocol": "HTTP", "routes": [waiter_route(wait, agents, waiter_audience)]}
+        binds.append({"port": WAITER_PORT, "listeners": [listener]})
     return {
         "config": {"adminAddr": "off", "statsAddr": "off", "readinessAddr": f"0.0.0.0:{READINESS_PORT}"},
-        "binds": [{"port": PORT, "listeners": [{"name": "agents", "protocol": "HTTP", "routes": [route]}]}],
+        "binds": binds,
     }

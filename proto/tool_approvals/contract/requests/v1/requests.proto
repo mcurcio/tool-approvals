@@ -115,7 +115,17 @@ message Used {}
 
 message Cancelled {}
 
-message StillWaiting {}
+// No outcome yet, and this wait is over. Approvals ends a wait so only when a newer wait on the same ticket replaces
+// it; the wait server also reports HOLD_ENDED for a hold it cut short. UNSPECIFIED, from an Approvals that predates
+// the cause, is read as REPLACED, the only cause such an Approvals has.
+message StillWaiting {
+  enum Cause {
+    CAUSE_UNSPECIFIED = 0;
+    CAUSE_HOLD_ENDED = 1;
+    CAUSE_REPLACED = 2;
+  }
+  Cause cause = 1;
+}
 
 message UnknownWait {}
 

@@ -33,7 +33,7 @@ from google.protobuf import json_format
 from tests.approvals.desk.driver import DeskPerson
 from tests.conformance.gateways import CheckApiGateway, GatewayUnderTest
 from tests.e2e import agentgateway, envoy
-from tests.e2e.agents import AUDIENCE, ISSUER, AgentKeys
+from tests.e2e.agents import AUDIENCE, ISSUER, WAITER_AUDIENCE, AgentKeys
 from tests.e2e.clients import HttpMcpGateway
 from tests.e2e.hook_recorder import HookCall, HookRecorder
 from tests.e2e.relay import SlowRelay
@@ -99,7 +99,7 @@ PUBLISHED: Final[Mapping[str, tuple[int, ...]]] = {
     "gate": (GATE_CHECK_JSON_PORT, GATE_CHECK_GRPC_PORT, GATE_EXT_MCP_PORT, GATE_EXT_AUTHZ_PORT),
     "approvals": (APPROVALS_ANSWERS_GRPC_PORT, APPROVALS_ANSWERS_JSON_PORT),  # an integrated surface's view
     "echo": (ECHO_PORT,),
-    "agentgateway": (agentgateway.PORT, agentgateway.READINESS_PORT),
+    "agentgateway": (agentgateway.PORT, agentgateway.WAITER_PORT, agentgateway.READINESS_PORT),
     "envoy": (envoy.PORT, envoy.ADMIN_PORT),
 }
 _HOST: Final = "host.docker.internal"  # the host, as the containers reach it: the relays and the recorder
@@ -165,6 +165,7 @@ class Stack:
     ext_authz_hook: HookProbe  # every call Envoy made to the gate's ext_authz hook
     agents: AgentKeys  # the agents' identity provider: a token for any principal, or one attesting none
     surface: IntegratedSurface  # INTEGRATED_SURFACE, calling the Answers API with its own bearer
+    waiter_url: str  # agentgateway's waiter route: the wait tool alone, for tokens of WAITER_AUDIENCE
 
 
 class ComposeError(RuntimeError):
@@ -310,6 +311,7 @@ def render(  # noqa: PLR0913 (every setting a case varies)
             else None
         ),
         wait=wait,
+        waiter_audience=WAITER_AUDIENCE,
     )
     (mounted / "agentgateway.yaml").write_text(json.dumps(agw, indent=2))
     env = envoy.config(
@@ -733,6 +735,10 @@ async def _stack(tmp: Path, max_hold: timedelta, wait_request_timeout: timedelta
                     json_url=f"https://127.0.0.1:{await compose.port('approvals', APPROVALS_ANSWERS_JSON_PORT)}",
                     bearer=rendered.surface_bearer,
                     ca=rendered.ca,
+                ),
+                waiter_url=(
+                    f"http://127.0.0.1:{await compose.port('agentgateway', agentgateway.WAITER_PORT)}"
+                    f"{agentgateway.MCP_PATH}"
                 ),
             )
     finally:
