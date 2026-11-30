@@ -100,11 +100,13 @@ async def test_without_a_waiting_list_the_list_and_its_sign_in_do_not_exist() ->
             assert (await browser.send("GET", f"{DESK_URL}{path}")).status_code == 404, path
 
 
-async def test_what_an_agent_wrote_shows_on_the_list_as_visible_escaped_text() -> None:
+# With push the list also runs desk.js and holds the notices section, so agent text shares a page with script.
+@pytest.mark.parametrize("push", [False, True])
+async def test_what_an_agent_wrote_shows_on_the_list_as_visible_escaped_text(push: bool) -> None:
     hostile = '<script>alert(1)</script><img src=x onerror=alert(2)>" onmouseover="alert(3)'
     params = json.dumps({"name": "<b>delete</b>\u202e", "arguments": {}}).encode()
     call = CallRef(Principal(hostile + "\u202e"), ServerName("javascript:alert(4)"), params)
-    async with memory_desk(push=False) as desk:
+    async with memory_desk(push=push) as desk:
         ticket = await desk.ticket(call)
         page = await desk.person().browser.visit(LIST_URL)
         text = page.text
@@ -112,7 +114,7 @@ async def test_what_an_agent_wrote_shows_on_the_list_as_visible_escaped_text() -
         assert parsed.links() == [f"{DESK_URL}/approvals/{ticket}"]
         assert {tag for tag, _ in parsed.tags} <= {
             "html", "head", "meta", "title", "link", "body", "header", "nav", "main", "h1", "div", "table", "thead",
-            "tbody", "tr", "th", "td", "a", "code", "p",
+            "tbody", "tr", "th", "td", "a", "code", "p", *(("section", "h2", "button", "script") if push else ()),
         }  # fmt: skip
         values = [value or "" for _, attrs in parsed.tags for value in attrs.values()]
         assert not [name for _, attrs in parsed.tags for name in attrs if name.startswith("on")]
@@ -121,7 +123,8 @@ async def test_what_an_agent_wrote_shows_on_the_list_as_visible_escaped_text() -
         assert "&lt;b&gt;delete&lt;/b&gt;\\u202e" in text
         assert "javascript:alert(4)" in text
         assert "\u202e" not in text
-        assert parsed.scripts() == []
+        assert parsed.scripts() == ([f"{DESK_URL}/desk.js"] if push else [])
+        assert page.headers["x-content-type-options"] == "nosniff"
 
 
 async def test_without_push_the_list_links_no_script_and_the_push_routes_do_not_exist() -> None:

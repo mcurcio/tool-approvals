@@ -95,11 +95,15 @@ _SCRIPTS: Final = ("script-src 'self'", "worker-src 'self'", "connect-src 'self'
 _WEB_APP: Final = ("manifest-src 'self'", "img-src 'self'")
 _POLICY_REST: Final = ("style-src 'self'", "form-action 'self'", "frame-ancestors 'none'", "base-uri 'none'")
 # The desk's one home for its policies. Never 'unsafe-inline' or another origin: the notices section's values travel as
-# data attributes, and its scripts are the package's own.
+# data attributes, and its scripts are the package's own. With push, the list is the one scripted page that also shows
+# what an agent wrote (principal, server, tool), so there its escaping carries the weight: Jinja autoescape and the
+# `visible` filter, never `|safe` or a filter that returns Markup. Every response also carries NOSNIFF, so no desk
+# response that is not served as JavaScript can be loaded as a script.
 CONTENT_SECURITY_POLICY: Final[Mapping[PageKind, str]] = {
     PageKind.PLAIN: "; ".join((*_POLICY_START, *_POLICY_REST)),
     PageKind.PUSH: "; ".join((*_POLICY_START, *_SCRIPTS, *_WEB_APP, *_POLICY_REST)),
 }
+NOSNIFF: Final = ("x-content-type-options", "nosniff")
 SESSION_COOKIE: Final = "desk_session"
 STYLESHEET_PATH: Final = "/desk.css"
 SCRIPT_PATH: Final = "/desk.js"
@@ -213,7 +217,7 @@ class _Sessions(SessionMiddleware):
 
 class _ContentSecurityPolicy:
     """Sets the desk's Content-Security-Policy on every HTTP response: PageKind.PUSH on a 200 for a path in
-    `scripted`, PageKind.PLAIN on every other, replacing any policy a route set."""
+    `scripted`, PageKind.PLAIN on every other, replacing any policy a route set; and NOSNIFF on every one."""
 
     def __init__(self, app: ASGIApp, *, scripted: frozenset[str]) -> None:
         self._app = app
@@ -228,10 +232,10 @@ class _ContentSecurityPolicy:
             if message["type"] == "http.response.start":
                 scripted = message["status"] == HTTPStatus.OK and scope["path"] in self._scripted
                 policy = CONTENT_SECURITY_POLICY[PageKind.PUSH if scripted else PageKind.PLAIN]
-                headers = [
-                    (name, value) for name, value in message.get("headers", []) if name != b"content-security-policy"
-                ]
+                replaced = {b"content-security-policy", NOSNIFF[0].encode()}
+                headers = [(name, value) for name, value in message.get("headers", []) if name not in replaced]
                 headers.append((b"content-security-policy", policy.encode()))
+                headers.append((NOSNIFF[0].encode(), NOSNIFF[1].encode()))
                 message = {**message, "headers": headers}
             await send(message)
 
@@ -597,7 +601,7 @@ class _Desk:
         return self._page(
             500,
             "The desk could not finish this request.",
-            {"content-security-policy": CONTENT_SECURITY_POLICY[PageKind.PLAIN]},
+            {"content-security-policy": CONTENT_SECURITY_POLICY[PageKind.PLAIN], NOSNIFF[0]: NOSNIFF[1]},
         )
 
     def _page(self, status: int, message: str, headers: Mapping[str, str] | None = None) -> Response:

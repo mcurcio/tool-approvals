@@ -76,6 +76,8 @@ async def test_every_response_but_the_list_and_the_worker_carries_the_script_fre
         assert {200, 303, 404, 405, 415} <= {r.status_code for r in responses}
         assert [r.status_code for r in responses if r.url.path == "/push" and r.request.method == "GET"] == [303]
         assert sorted(r.status_code for r in responses if r.url.path == "/approvals") == [200, 303, 303]
+        for response in responses:
+            assert response.headers["x-content-type-options"] == "nosniff", (response.url, response.status_code)
         responses = [r for r in responses if not (r.url.path == "/approvals" and r.status_code == 200)]
         for response in responses:
             assert response.headers["content-security-policy"] == SCRIPT_FREE, (response.url, response.status_code)
@@ -89,6 +91,7 @@ async def test_with_push_the_list_and_the_service_worker_carry_the_push_policy()
         for response in (page, worker):
             assert response.status_code == 200, response.url
             assert response.headers["content-security-policy"] == PUSH, response.url
+            assert response.headers["x-content-type-options"] == "nosniff", response.url
         assert str(page.url) == f"{DESK_URL}/approvals"
 
 
