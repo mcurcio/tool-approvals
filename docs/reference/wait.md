@@ -78,7 +78,9 @@ included; there is no `failed` status. Planned (milestone 4): `tasks/cancel`; `t
 **A task is its opener's.** Every wait, held or a task, is bound to the principal that opened it. The wait server
 reads a task for the principal in `wait_route.principal_header` only, and Approvals answers a wait that principal
 did not open exactly as one that does not exist, so another agent holding the id learns nothing from it, not even
-that it names a task. The id names the task; it does not authorise reading it. This rests on the gateway writing
+that it names a task. The id names the task; it does not authorise reading it. The principal is whatever your
+gateway writes, typically the client's credential, so every session that shares one credential shares one principal
+and can read each other's waits given an id. This rests on the gateway writing
 the principal header on every message of the wait route, `tasks/*` included, not only on `tools/call`.
 
 **Turning Tasks off.** `wait.tasks: disabled` neither advertises nor serves the extension: a declaring client gets
@@ -90,9 +92,11 @@ without an `Mcp-Name` header, and the MCP Python SDK does not send one, so an SD
 open a Wait Task but not read it ([agentgateway](agentgateway.md)).
 
 **The gated call itself is never a task.** A gateway's hook judges one request; a task's follow-up requests
-(`tasks/*`) would not pass through it. So the gate rejects a gated call that declares Tasks (`task-requested`), and
-the agent makes the call again without asking for a task. With no task behind any call the gate let through, the
-gate passes `tasks/*` itself unchecked, behind every gateway (as it passes every method but `tools/call`).
+(`tasks/*`) would not pass through it. So the gate rejects every `tools/call` that declares Tasks (`task-requested`),
+gated or not, except the wait tool on the wait route; the check runs before policy. The agent makes the call again
+without asking for a task. A client that declares Tasks on every call by itself cannot do that, so behind the gate
+it reaches only the wait tool. With no task behind any call the gate let through, the gate passes `tasks/*` itself
+unchecked, behind every gateway (as it passes every method but `tools/call`).
 
 ## Through the gateways
 

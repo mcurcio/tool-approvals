@@ -25,6 +25,11 @@ from tool_approvals.kernel.requests import (
 GATED: Final = b'{ "name" : "delete_file",  "arguments" : {"path": "/srv/a.txt", "n": 1.50} }'
 FREE: Final = b'{"name":"read_file","arguments":{"path":"/srv/a.txt"}}'
 GHOSTLY: Final = b'{"name":"ghost_tool"}'
+_DECLARES_TASKS: Final = (
+    b'"_meta":{"io.modelcontextprotocol/clientCapabilities":{"extensions":{"io.modelcontextprotocol/tasks":{}}}}'
+)
+DECLARING_GATED: Final = b'{"name":"delete_file",' + _DECLARES_TASKS + b"}"
+DECLARING_FREE: Final = b'{"name":"read_file",' + _DECLARES_TASKS + b"}"
 TICKET: Final = Ticket("dGlja2V0LTEyMzQ1Njc4OTAx")
 
 
@@ -72,6 +77,10 @@ CASES: Final = (
     ),
     Case("malformed params", b'{"name":"delete_file","extra":1}', Rejected(RejectReason.MALFORMED)),
     Case("a task asked for", b'{"name":"delete_file","task":{}}', Rejected(RejectReason.TASK_REQUESTED)),
+    # The capability declaration alone, as a client that declares Tasks on every call sends it. Refused before
+    # policy, so an ungated call is refused too.
+    Case("a gated call declaring Tasks", DECLARING_GATED, Rejected(RejectReason.TASK_REQUESTED)),
+    Case("an ungated call declaring Tasks", DECLARING_FREE, Rejected(RejectReason.TASK_REQUESTED)),
     Case(
         "params too large",
         b'{"name":"delete_file","arguments":{"a":"' + b"x" * MAX_PARAMS_BYTES + b'"}}',
