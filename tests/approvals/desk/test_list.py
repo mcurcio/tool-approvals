@@ -1,6 +1,6 @@
 """The desk's list of Waiting Approvals, over the in-memory store: a plain sign-in reaches it, each row links to
-its review, what an agent wrote shows only as visible escaped text, and push is offered on a page of its own, the
-only one that loads a script. The policy each response carries is test_policy's."""
+its review, what an agent wrote shows only as visible escaped text, and with push it also holds the notices
+section, the one script on any desk page. The policy each response carries is test_policy's."""
 
 import html.parser
 import json
@@ -21,18 +21,33 @@ from tool_approvals.kernel.requirements import GroupRef
 
 LIST_URL: Final = f"{DESK_URL}/approvals"
 PUSH_URL: Final = f"{DESK_URL}/push"
+NOTICES_URL: Final = f"{LIST_URL}#notices"
 
 
 class _Page(html.parser.HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.tags: list[tuple[str, dict[str, str | None]]] = []
+        self._in_nav = 0
+        self.nav: list[str] = []  # the hrefs of the links in the page's <nav>
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.tags.append((tag, dict(attrs)))
+        self._in_nav += tag == "nav"
+        if tag == "a" and self._in_nav:
+            self.nav.append(str(dict(attrs)["href"]))
+
+    def handle_endtag(self, tag: str) -> None:
+        self._in_nav -= tag == "nav"
 
     def links(self) -> list[str]:
-        return [str(attrs["href"]) for tag, attrs in self.tags if tag == "a"]
+        """The links outside the page's <nav>."""
+        anchors = [str(attrs["href"]) for tag, attrs in self.tags if tag == "a"]
+        return anchors[len(self.nav) :] if anchors[: len(self.nav)] == self.nav else anchors
+
+    def push_section(self) -> dict[str, str | None]:
+        (section,) = [attrs for _, attrs in self.tags if attrs.get("id") == "push"]
+        return section
 
     def scripts(self) -> list[str]:
         return [str(attrs.get("src")) for tag, attrs in self.tags if tag == "script"]
@@ -85,19 +100,21 @@ async def test_without_a_waiting_list_the_list_and_its_sign_in_do_not_exist() ->
             assert (await browser.send("GET", f"{DESK_URL}{path}")).status_code == 404, path
 
 
-async def test_what_an_agent_wrote_shows_on_the_list_as_visible_escaped_text() -> None:
+# With push the list also runs desk.js and holds the notices section, so agent text shares a page with script.
+@pytest.mark.parametrize("push", [False, True])
+async def test_what_an_agent_wrote_shows_on_the_list_as_visible_escaped_text(push: bool) -> None:
     hostile = '<script>alert(1)</script><img src=x onerror=alert(2)>" onmouseover="alert(3)'
     params = json.dumps({"name": "<b>delete</b>\u202e", "arguments": {}}).encode()
     call = CallRef(Principal(hostile + "\u202e"), ServerName("javascript:alert(4)"), params)
-    async with memory_desk(push=False) as desk:
+    async with memory_desk(push=push) as desk:
         ticket = await desk.ticket(call)
         page = await desk.person().browser.visit(LIST_URL)
         text = page.text
         parsed = _parsed(text)
         assert parsed.links() == [f"{DESK_URL}/approvals/{ticket}"]
         assert {tag for tag, _ in parsed.tags} <= {
-            "html", "head", "meta", "title", "link", "body", "main", "h1", "table", "thead", "tbody", "tr", "th",
-            "td", "a", "code", "p",
+            "html", "head", "meta", "title", "link", "body", "header", "nav", "main", "h1", "div", "table", "thead",
+            "tbody", "tr", "th", "td", "a", "code", "p", *(("section", "h2", "button", "script") if push else ()),
         }  # fmt: skip
         values = [value or "" for _, attrs in parsed.tags for value in attrs.values()]
         assert not [name for _, attrs in parsed.tags for name in attrs if name.startswith("on")]
@@ -106,7 +123,8 @@ async def test_what_an_agent_wrote_shows_on_the_list_as_visible_escaped_text() -
         assert "&lt;b&gt;delete&lt;/b&gt;\\u202e" in text
         assert "javascript:alert(4)" in text
         assert "\u202e" not in text
-        assert parsed.scripts() == []
+        assert parsed.scripts() == ([f"{DESK_URL}/desk.js"] if push else [])
+        assert page.headers["x-content-type-options"] == "nosniff"
 
 
 async def test_without_push_the_list_links_no_script_and_the_push_routes_do_not_exist() -> None:
@@ -116,7 +134,8 @@ async def test_without_push_the_list_links_no_script_and_the_push_routes_do_not_
         page = await person.browser.visit(LIST_URL)
         assert page.status_code == 200
         assert _parsed(page.text).scripts() == []
-        assert PUSH_URL not in _parsed(page.text).links()
+        assert _parsed(page.text).nav == [LIST_URL]  # no notices link
+        assert 'id="notices"' not in page.text
         assert "data-application-server-key" not in page.text
         for method, path in (
             ("GET", "/push"),
@@ -129,43 +148,40 @@ async def test_without_push_the_list_links_no_script_and_the_push_routes_do_not_
         assert (await person.browser.send("DELETE", f"{DESK_URL}/push/subscriptions")).status_code == 404
 
 
-async def test_with_push_the_list_links_the_push_page_and_loads_no_script() -> None:
+async def test_with_push_the_list_holds_the_notices_section_and_loads_only_the_package_script() -> None:
     async with memory_desk() as desk:
         await desk.ticket()
         page = await desk.person().browser.visit(LIST_URL)
         parsed = _parsed(page.text)
-        assert PUSH_URL in parsed.links()
-        assert parsed.scripts() == []
-        assert "<script" not in page.text.lower()
-        assert "data-push-token" not in page.text
+        assert parsed.nav == [LIST_URL, NOTICES_URL]
+        assert parsed.scripts() == [f"{DESK_URL}/desk.js"]
+        assert 'id="notices"' in page.text
+        assert "<script>" not in page.text  # no inline script: the key travels as a data attribute
 
 
-async def test_a_plain_sign_in_reaches_the_push_page() -> None:
+async def test_the_old_push_page_sends_to_the_notices_section_of_the_list() -> None:
     async with memory_desk() as desk:
         person = desk.person()
-        page = await person.browser.visit(PUSH_URL)
-        assert (page.status_code, str(page.url)) == (200, PUSH_URL)
+        response = await person.browser.send("GET", PUSH_URL)
+        assert (response.status_code, response.headers["location"]) == (303, NOTICES_URL)
+        page = await person.browser.visit(PUSH_URL)  # signs in plainly, then the list
+        assert (page.status_code, str(page.url)) == (200, LIST_URL)
         assert page.headers["cache-control"] == "no-store"
-        login = next(r for r in person.browser.visited if r.url.path == "/push" and r.status_code == 303)
-        assert login.headers["location"] == f"{DESK_URL}/login?next=push"
         (asked,) = desk.idp.authorizations
         assert "acr_values" not in asked
         assert "max_age" not in asked
 
 
-async def test_the_push_page_offers_push_through_the_package_scripts() -> None:
+async def test_the_list_offers_push_through_the_package_scripts() -> None:
     async with memory_desk() as desk:
         person = desk.person()
-        page = await person.browser.visit(PUSH_URL)
-        parsed = _parsed(page.text)
-        assert parsed.scripts() == [f"{DESK_URL}/desk.js"]
-        (section,) = [attrs for tag, attrs in parsed.tags if tag == "section"]
+        page = await person.browser.visit(LIST_URL)
+        section = _parsed(page.text).push_section()
         assert section["data-application-server-key"] == APPLICATION_SERVER_KEY
         assert section["data-service-worker"] == f"{DESK_URL}/push/desk-sw.js"
         assert section["data-service-worker-scope"] == f"{DESK_URL}/push/"
         assert section["data-subscriptions"] == f"{DESK_URL}/push/subscriptions"
         assert section["data-push-token"]
-        assert "<script>" not in page.text  # no inline script: the key travels as a data attribute
         for path, marker in (("/desk.js", b"pushManager"), ("/push/desk-sw.js", b"notificationclick")):
             script = await person.browser.send("GET", f"{DESK_URL}{path}")
             assert script.status_code == 200
@@ -177,8 +193,8 @@ async def test_the_service_worker_scope_is_its_own_directory_and_excludes_the_re
     async with memory_desk() as desk:
         person = desk.person()
         await desk.ticket()
-        page = await person.browser.visit(PUSH_URL)
-        (section,) = [attrs for tag, attrs in _parsed(page.text).tags if tag == "section"]
+        page = await person.browser.visit(LIST_URL)
+        section = _parsed(page.text).push_section()
         worker, scope = section["data-service-worker"] or "", section["data-service-worker-scope"] or ""
         # The scope is the worker script's own directory (the default scope), so no Service-Worker-Allowed header
         # is needed, and the worker controls no page outside it: never a review, the list, or the desk's root.
@@ -192,7 +208,7 @@ async def test_the_service_worker_scope_is_its_own_directory_and_excludes_the_re
 
 
 async def test_a_desk_with_push_must_serve_the_list() -> None:
-    # The push page links back to the list, and a notice the worker cannot place opens the list.
+    # The list holds the notices section, and a notice the worker cannot place opens the list.
     with pytest.raises(ValueError, match="list"):
         async with memory_desk(listed=False, push=True):
             pass

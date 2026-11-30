@@ -24,7 +24,7 @@ from tool_approvals.config.views import WebAppIconView, WebAppView
 _PACKAGE: Final = "tool_approvals.approvals.edges.desk"
 
 STYLESHEET: Final = files(_PACKAGE).joinpath("desk.css").read_bytes()
-SCRIPT: Final = files(_PACKAGE).joinpath("desk.js").read_bytes()  # the push page's registration
+SCRIPT: Final = files(_PACKAGE).joinpath("desk.js").read_bytes()  # the notices section's registration
 SERVICE_WORKER: Final = files(_PACKAGE).joinpath("desk-sw.js").read_bytes()  # shows the push notices
 _PNG: Final = "image/png"
 APPLE_TOUCH_ICON_SIDE: Final = 180  # the side iOS asks of a Home Screen icon (px); a larger one is scaled down
@@ -38,7 +38,7 @@ _COMBINING: Final = "Mn"  # a nonspacing mark: hidden only where nothing visible
 _KEPT: Final = frozenset("\n")
 _TITLE: Final = "Review a tool call"
 _LIST_TITLE: Final = "Waiting for your answer"
-_PUSH_TITLE: Final = "Notices in this browser"
+_WAITING: Final = "waiting"  # the page `here` names when the list is shown: its nav link is the current page
 
 
 def visible(text: str) -> str:
@@ -61,26 +61,38 @@ _ENVIRONMENT.filters["visible"] = visible
 _REVIEW: Final = _ENVIRONMENT.get_template("review.html")
 _MESSAGE: Final = _ENVIRONMENT.get_template("message.html")
 _LIST: Final = _ENVIRONMENT.get_template("list.html")
-_PUSH: Final = _ENVIRONMENT.get_template("push.html")
+
+
+@dataclass(frozen=True, slots=True)
+class Nav:
+    """The desk's navigation, at the top of every page: the list (`waiting`), and its notices section (`notices`)
+    when the desk offers push."""
+
+    waiting: str  # the URL of the list
+    notices: str | None  # the URL of the list's notices section, or None without push
 
 
 @dataclass(frozen=True, slots=True)
 class PushOffer:
-    """What the push page's script needs to register this browser for push notices: none of it agent-supplied."""
+    """What the list's notices section and its script need to register this browser for push notices: none of it
+    agent-supplied."""
 
     script: str  # the URL of desk.js
     service_worker: str  # the URL of desk-sw.js
-    service_worker_scope: str  # its scope: the script's own directory, which holds no review page and not the list
+    service_worker_scope: str  # its scope: the script's own directory, which holds no page of the desk
     subscriptions: str  # the URL of /push/subscriptions
     application_server_key: str  # the VAPID public key, base64url
     token: str  # the push token of this session
 
 
-def review_page(detail: ApprovalDetail, *, stylesheet: str, action: str, digest: str, form_token: str | None) -> str:
-    """The review of one Approval; with the answer form when `form_token` is given."""
+def review_page(  # noqa: PLR0913 (each a keyword)
+    detail: ApprovalDetail, *, stylesheet: str, action: str, digest: str, form_token: str | None, nav: Nav | None
+) -> str:
+    """The review of one Approval; with the answer form when `form_token` is given, and `nav` when given."""
     return _REVIEW.render(
         title=_TITLE,
         stylesheet=stylesheet,
+        nav=nav,
         detail=detail,
         arguments=detail.call.arguments_json.decode(errors="replace"),
         rerendered=_rerendered(detail.call.arguments_json),
@@ -97,24 +109,37 @@ def _rerendered(arguments_json: bytes) -> str:
     return json.dumps(json.loads(arguments_json), indent=2, sort_keys=True, ensure_ascii=False)
 
 
-def list_page(rows: Sequence[WaitingSummary], *, stylesheet: str, review_base: str, push_page: str | None) -> str:
-    """The Waiting Approvals the viewer may answer, each linking to `review_base`/<ticket>; with a link to
-    `push_page` when given. No script."""
+@dataclass(frozen=True, slots=True)
+class WebApp:
+    """What the list links when the desk offers push, so it can be installed: the manifest, and the icon iOS puts
+    on the Home Screen (None without a PNG icon)."""
+
+    manifest: str
+    touch_icon: str | None
+
+
+def list_page(  # noqa: PLR0913 (each a keyword)
+    rows: Sequence[WaitingSummary],
+    *,
+    stylesheet: str,
+    review_base: str,
+    nav: Nav,
+    push: PushOffer | None,
+    web_app: WebApp | None,
+) -> str:
+    """The Waiting Approvals the viewer may answer, each linking to `review_base`/<ticket>. With `push`, also the
+    notices section, the one script on any desk page (`push.script`), and the web app's links (`web_app`); without
+    it, no script."""
     return _LIST.render(
-        title=_LIST_TITLE, stylesheet=stylesheet, rows=rows, review_base=review_base, push_page=push_page
-    )
-
-
-def push_page(push: PushOffer, *, stylesheet: str, manifest: str, touch_icon: str | None, list_page: str | None) -> str:
-    """The push offer: the one page that loads a script (`push.script`) and links the web app `manifest`, with the
-    `touch_icon` iOS puts on the Home Screen and a link back to `list_page`, each when given."""
-    return _PUSH.render(
-        title=_PUSH_TITLE,
+        title=_LIST_TITLE,
         stylesheet=stylesheet,
+        rows=rows,
+        review_base=review_base,
+        nav=nav,
+        here=_WAITING,
         push=push,
-        manifest=manifest,
-        touch_icon=touch_icon,
-        list_page=list_page,
+        manifest=None if web_app is None else web_app.manifest,
+        touch_icon=None if web_app is None else web_app.touch_icon,
     )
 
 
@@ -138,5 +163,5 @@ def _sides(sizes: str) -> list[int]:
     return [0 if size == "any" else int(size.split("x")[0]) for size in sizes.split()]
 
 
-def message_page(title: str, message: str, *, stylesheet: str) -> str:
-    return _MESSAGE.render(title=title, message=message, stylesheet=stylesheet)
+def message_page(title: str, message: str, *, stylesheet: str, nav: Nav | None) -> str:
+    return _MESSAGE.render(title=title, message=message, stylesheet=stylesheet, nav=nav)

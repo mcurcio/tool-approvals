@@ -5,8 +5,8 @@ GET /login?ticket=: authorization code + PKCE S256, nonce, acr_values = the effe
 max_age = its max_sign_in_age; the verifier, nonce, state and ticket wait in the signed session cookie (Authlib's
 state store) until the callback. Only an approver may read a requirement (AnswerService.review), so a browser
 without a sign-in first signs in plainly, to learn who it is; a sign-in that then falls short of the requirement
-is sent back once, asking for it. GET /login?next=list or ?next=push with a sign-in already held: a 303 straight to
-the page, starting no sign-in.
+is sent back once, asking for it. GET /login?next=list with a sign-in already held: a 303 straight to the list,
+starting no sign-in.
 GET /callback: iss; aud and azp (if present) = client_id; nonce; acr on the scale; auth_time present and not in the
 future; sign-in moment = min(auth_time, receipt). Session (HMAC-SHA-256 signed, Secure, HttpOnly, SameSite=Lax,
 Max-Age the longest sign-in age a requirement may allow): sid, sub, groups, level, moment. A new sign-in never
@@ -16,25 +16,28 @@ refused here.
 GET /approvals/{ticket}: the review when the session qualifies, else /login; words and arguments as escaped text.
 POST /approvals/{ticket}: verdict, comment, digest, form_token → AnswerService.answer.
 Both answer with Cache-Control: no-store, so no cache keeps a review or an answer.
-GET /approvals (with a WaitingList): the Waiting Approvals the signed-in approver may answer here, each linking to
-its review; without a sign-in, a plain sign-in first (/login?next=list). GET / is a 303 to it. Neither needs a
-step-up: they answer nothing.
-With push (a Web Push channel configured; the desk then needs the list): GET /push, the push page (linked from the
-list; without a sign-in, a plain sign-in first, /login?next=push), loads /desk.js, which registers the service
-worker /push/desk-sw.js under its default scope /push/ (so it controls no review and not the list) and POSTs the
-browser's subscription to /push/subscriptions (DELETE removes it), again on each visit while subscribed, which
-renews it. Both requests are JSON (Content-Type application/json) and carry the push token (an HMAC over the
-session); without push these routes are 404.
-With push, the push page also links the web app manifest, GET /manifest.webmanifest, so the desk can be installed
-as a web app (on iOS and iPadOS, Web Push reaches only an installed one): id and scope the desk's own base path,
-start_url the push page, display standalone, and the configured icons (else the desk's own), each served at
-/icons/{index}; the push page names one PNG of them its apple-touch-icon. Neither needs a sign-in: a browser
+GET /approvals (with a WaitingList): the list, the desk's one home page: the Waiting Approvals the signed-in
+approver may answer here, each linking to its review; without a sign-in, a plain sign-in first (/login?next=list).
+GET / is a 303 to it. Neither needs a step-up: they answer nothing. Every page's nav links to the list (and, with
+push, its notices section).
+With push (a Web Push channel configured; the desk then needs the list), the list also holds the notices section:
+it loads /desk.js, which registers the service worker /push/desk-sw.js under its default scope /push/ (so it
+controls no page of the desk) and POSTs the browser's subscription to /push/subscriptions (DELETE removes it), again
+on each visit while subscribed, which renews it. Both requests are JSON (Content-Type application/json) and carry
+the push token (an HMAC over the session); without push these routes are 404. GET /push, where the notices used to
+be a page of their own, is a 303 to the list's notices section, so an app installed from it opens the list.
+With push, the list also links the web app manifest, GET /manifest.webmanifest, so the desk can be installed as a
+web app (on iOS and iPadOS, Web Push reaches only an installed one): id and scope the desk's own base path,
+start_url the list, display standalone, and the configured icons (else the desk's own), each served at
+/icons/{index}; the list names one PNG of them its apple-touch-icon. iOS opens an app added to the Home Screen at
+the page it was added from, whatever start_url says: /, /approvals and /push all end on the list, so the installed
+app opens there whichever of them it was added from. Neither the manifest nor the icons need a sign-in: a browser
 fetches the manifest without credentials, and they hold nothing of anyone's. Where the browser offers no push
-(Safari in a tab on iOS), desk.js reveals the push page's hint to add the desk to the Home Screen instead.
+(Safari in a tab on iOS), desk.js reveals the notices section's hint to add the desk to the Home Screen instead.
 Every response carries a Content-Security-Policy from CONTENT_SECURITY_POLICY: PageKind.PUSH (first-party script,
-a worker, same-origin requests, the desk's own manifest and its icons) for the push page and the service worker's
-script when they are served (200), PageKind.PLAIN (no script at all) for every other response. The push page is
-the only one that loads a script, and the only one that links the manifest.
+a worker, same-origin requests, the desk's own manifest and its icons) for the list and the service worker's
+script when push is offered and they are served (200), PageKind.PLAIN (no script at all) for every other response,
+the review and the answer above all. The list is the only page that loads a script or links the manifest.
 """
 
 import base64
@@ -81,28 +84,33 @@ class PageKind(StrEnum):
     """Which Content-Security-Policy a desk response carries."""
 
     PLAIN = "plain"  # every response but the two below: no script at all
-    # The push page and the service worker's script: first-party script, a worker, same-origin requests, and the
-    # desk's own manifest and icons.
+    # The list (with push) and the service worker's script: first-party script, a worker, same-origin requests, and
+    # the desk's own manifest and icons.
     PUSH = "push"
 
 
 _POLICY_START: Final = ("default-src 'none'",)
 _SCRIPTS: Final = ("script-src 'self'", "worker-src 'self'", "connect-src 'self'")
-# The push page links the manifest; the browser fetches its icons under the page's img-src.
+# The list links the manifest (with push); the browser fetches its icons under the page's img-src.
 _WEB_APP: Final = ("manifest-src 'self'", "img-src 'self'")
 _POLICY_REST: Final = ("style-src 'self'", "form-action 'self'", "frame-ancestors 'none'", "base-uri 'none'")
-# The desk's one home for its policies. Never 'unsafe-inline' or another origin: the push page's values travel as
-# data attributes, and its scripts are the package's own.
+# The desk's one home for its policies. Never 'unsafe-inline' or another origin: the notices section's values travel as
+# data attributes, and its scripts are the package's own. With push, the list is the one scripted page that also shows
+# what an agent wrote (principal, server, tool), so there its escaping carries the weight: Jinja autoescape and the
+# `visible` filter, never `|safe` or a filter that returns Markup. Every response also carries NOSNIFF, so no desk
+# response that is not served as JavaScript can be loaded as a script.
 CONTENT_SECURITY_POLICY: Final[Mapping[PageKind, str]] = {
     PageKind.PLAIN: "; ".join((*_POLICY_START, *_POLICY_REST)),
     PageKind.PUSH: "; ".join((*_POLICY_START, *_SCRIPTS, *_WEB_APP, *_POLICY_REST)),
 }
+NOSNIFF: Final = ("x-content-type-options", "nosniff")
 SESSION_COOKIE: Final = "desk_session"
 STYLESHEET_PATH: Final = "/desk.css"
 SCRIPT_PATH: Final = "/desk.js"
 LIST_PATH: Final = "/approvals"
-PUSH_PATH: Final = "/push"
-# The worker's default scope is its script's directory, SERVICE_WORKER_SCOPE: no review page or list lies under it,
+PUSH_PATH: Final = "/push"  # a 303 to NOTICES: the notices were once a page of their own here
+NOTICES: Final = f"{LIST_PATH}#notices"  # the list's notices section
+# The worker's default scope is its script's directory, SERVICE_WORKER_SCOPE: no page of the desk lies under it,
 # so the worker controls none of them (and no Service-Worker-Allowed header widens it).
 SERVICE_WORKER_SCOPE: Final = f"{PUSH_PATH}/"
 SERVICE_WORKER_PATH: Final = f"{SERVICE_WORKER_SCOPE}desk-sw.js"
@@ -110,15 +118,14 @@ SUBSCRIPTIONS_PATH: Final = "/push/subscriptions"
 MANIFEST_PATH: Final = "/manifest.webmanifest"
 ICONS_PATH: Final = "/icons"
 MANIFEST_MEDIA_TYPE: Final = "application/manifest+json"
-# The paths whose served (200) responses carry PageKind.PUSH: the push page and the service worker's script.
-_SCRIPTED: Final = frozenset({PUSH_PATH, SERVICE_WORKER_PATH})
+# The paths whose served (200) responses carry PageKind.PUSH with push: the list and the service worker's script.
+_SCRIPTED: Final = frozenset({LIST_PATH, SERVICE_WORKER_PATH})
 JAVASCRIPT: Final = "text/javascript"  # RFC 9239
 _IDP: Final = "idp"  # the one Authlib client's name (its state keys in the session carry it)
-# The session key of the sign-in under way: what it is for (a ticket's review, or a page that answers nothing:
-# "next" = "list" or "push"), and whether it asked for the requirement.
+# The session key of the sign-in under way: what it is for (a ticket's review, or the list, which answers nothing:
+# "next" = "list"), and whether it asked for the requirement.
 _LOGIN: Final = "login"
 _NEXT_LIST: Final = "list"
-_NEXT_PUSH: Final = "push"
 _SIGN_IN: Final = "sign_in"  # the session key of the sign-in
 _DIGEST_BYTES: Final = 32
 _NO_STORE: Final = {"cache-control": "no-store"}
@@ -155,7 +162,7 @@ def desk_app(  # noqa: PLR0913, PLR0917 (milestone 3 adds the list and push)
 ) -> Starlette:
     """The desk on the approvers' listener, answering as `desk.surface`. `waiting` serves the list of Approvals the
     signed-in approver may answer; `push` (with a Web Push channel configured) lets them register for notices, and
-    needs `waiting`: the push page links back to the list, and a notice without a link of the desk's opens it.
+    needs `waiting`: the list holds the notices section, and a notice without a link of the desk's opens it.
     Raises ValueError for `push` without `waiting`."""
     if push is not None and waiting is None:
         raise ValueError("a desk offering push must serve the list (pass waiting)")
@@ -170,11 +177,11 @@ def desk_app(  # noqa: PLR0913, PLR0917 (milestone 3 adds the list and push)
     if waiting is not None:
         served += [
             Route("/", routes.home, methods=["GET"]),
-            Route(LIST_PATH, functools.partial(routes.waiting, waiting), methods=["GET"]),
+            Route(LIST_PATH, functools.partial(routes.waiting, waiting, push), methods=["GET"]),
         ]
     if push is not None:
         served += [
-            Route(PUSH_PATH, functools.partial(routes.push_page, push), methods=["GET"]),
+            Route(PUSH_PATH, routes.notices, methods=["GET"]),
             Route(SCRIPT_PATH, _script, methods=["GET"]),
             Route(SERVICE_WORKER_PATH, _service_worker, methods=["GET"]),
             Route(SUBSCRIPTIONS_PATH, functools.partial(routes.subscribe, push), methods=["POST"]),
@@ -210,7 +217,7 @@ class _Sessions(SessionMiddleware):
 
 class _ContentSecurityPolicy:
     """Sets the desk's Content-Security-Policy on every HTTP response: PageKind.PUSH on a 200 for a path in
-    `scripted`, PageKind.PLAIN on every other, replacing any policy a route set."""
+    `scripted`, PageKind.PLAIN on every other, replacing any policy a route set; and NOSNIFF on every one."""
 
     def __init__(self, app: ASGIApp, *, scripted: frozenset[str]) -> None:
         self._app = app
@@ -225,10 +232,10 @@ class _ContentSecurityPolicy:
             if message["type"] == "http.response.start":
                 scripted = message["status"] == HTTPStatus.OK and scope["path"] in self._scripted
                 policy = CONTENT_SECURITY_POLICY[PageKind.PUSH if scripted else PageKind.PLAIN]
-                headers = [
-                    (name, value) for name, value in message.get("headers", []) if name != b"content-security-policy"
-                ]
+                replaced = {b"content-security-policy", NOSNIFF[0].encode()}
+                headers = [(name, value) for name, value in message.get("headers", []) if name not in replaced]
                 headers.append((b"content-security-policy", policy.encode()))
+                headers.append((NOSNIFF[0].encode(), NOSNIFF[1].encode()))
                 message = {**message, "headers": headers}
             await send(message)
 
@@ -245,9 +252,9 @@ def _web_app_routes(desk: DeskView) -> list[BaseRoute]:
             "id": f"{base}/",
             "name": desk.web_app.name,
             "short_name": desk.web_app.name,
-            # The push page: the installed app opens where it can register for push. The scope is the desk's base
-            # path, so the list and a notice's review open inside the app too.
-            "start_url": f"{base}{PUSH_PATH}",
+            # The list, which holds the notices section: the installed app opens where it can register for push.
+            # The scope is the desk's base path, so a notice's review opens inside the app too.
+            "start_url": f"{base}{LIST_PATH}",
             "scope": f"{base}/",
             "display": "standalone",
             "icons": [
@@ -299,18 +306,18 @@ class _Desk:
         listed: bool,
         pushed: bool,
     ) -> None:
-        """`listed`: the desk serves the list; `pushed`: it serves the push page. A sign-in may be for either."""
+        """`listed`: the desk serves the list, which a plain sign-in may then be for; `pushed`: the list holds the
+        notices section."""
         self._answers = answers
         self._desk = desk
         self._scale = scale
         # The pages a plain sign-in may be for ("next"), and where it comes back to.
-        self._next: dict[str, str] = {}
-        if listed:
-            self._next[_NEXT_LIST] = LIST_PATH
-        if pushed:
-            self._next[_NEXT_PUSH] = PUSH_PATH
+        self._next: dict[str, str] = {_NEXT_LIST: LIST_PATH} if listed else {}
         self._client = Client(idp.issuer, idp.client_id, idp.groups_claim)
         self._base = desk.public_url.rstrip("/")
+        # Every page's navigation: the list, and its notices section with push (None without the list).
+        notices = f"{self._base}{NOTICES}" if pushed else None
+        self._nav = pages.Nav(f"{self._base}{LIST_PATH}", notices) if listed else None
         oauth = OAuth()
         self._idp: Any = oauth.register(
             name=_IDP,
@@ -320,14 +327,14 @@ class _Desk:
             client_kwargs={"scope": "openid", "code_challenge_method": "S256"},
         )
 
-    # GET /login?ticket= or /login?next=list or /login?next=push
+    # GET /login?ticket= or /login?next=list
     async def login(self, request: Request) -> Response:
         page = request.query_params.get("next", "")
         if page in self._next:
             if self._signed_in(request) is not None:
                 # Already signed in: never a new sign-in that could replace this one (login CSRF).
                 return self._see(self._next[page])
-            # The list and the push page answer nothing: a plain sign-in, to learn who it is.
+            # The list answers nothing: a plain sign-in, to learn who it is.
             request.session[_LOGIN] = {"next": page, "asked": False}
             return await self._authorize(request, {})
         ticket = _ticket(request.query_params.get("ticket", ""))
@@ -373,7 +380,7 @@ class _Desk:
             sign_in = held  # a weaker sign-in never replaces a fresh, stronger one (login CSRF)
         else:
             request.session[_SIGN_IN] = to_session(sign_in)  # a new sign-in, a new sid
-        if ticket is None:  # a sign-in for the list or the push page
+        if ticket is None:  # a sign-in for the list
             return self._see(cast("str", page))
         refused = self._qualify(sign_in, await self._detail(sign_in, ticket))
         if refused is None:
@@ -424,6 +431,7 @@ class _Desk:
                 action=f"{self._base}/approvals/{ticket}",
                 digest=base64.urlsafe_b64encode(detail.digest).decode(),
                 form_token=token if detail.state is State.WAITING else None,
+                nav=self._nav,
             ),
             headers=_NO_STORE,
         )
@@ -463,7 +471,7 @@ class _Desk:
         return self._see(LIST_PATH)
 
     # GET /approvals
-    async def waiting(self, waiting: WaitingList, request: Request) -> Response:
+    async def waiting(self, waiting: WaitingList, push: PushDesk | None, request: Request) -> Response:
         sign_in = self._signed_in(request)
         if sign_in is None:
             return self._see(f"/login?{urlencode({'next': _NEXT_LIST})}")
@@ -475,16 +483,14 @@ class _Desk:
             rows,
             stylesheet=f"{self._base}{STYLESHEET_PATH}",
             review_base=f"{self._base}{LIST_PATH}",
-            push_page=self._page_url(_NEXT_PUSH),
+            nav=cast("pages.Nav", self._nav),  # the list is served only with a nav to it
+            push=None if push is None else self._push_offer(push, sign_in),
+            web_app=None if push is None else self._web_app(),
         )
         return HTMLResponse(page, headers=_NO_STORE)
 
-    # GET /push
-    async def push_page(self, push: PushDesk, request: Request) -> Response:
-        sign_in = self._signed_in(request)
-        if sign_in is None:
-            return self._see(f"/login?{urlencode({'next': _NEXT_PUSH})}")
-        offer = pages.PushOffer(
+    def _push_offer(self, push: PushDesk, sign_in: SignIn) -> pages.PushOffer:
+        return pages.PushOffer(
             script=f"{self._base}{SCRIPT_PATH}",
             service_worker=f"{self._base}{SERVICE_WORKER_PATH}",
             service_worker_scope=f"{self._base}{SERVICE_WORKER_SCOPE}",
@@ -492,20 +498,17 @@ class _Desk:
             application_server_key=push.application_server_key,
             token=push_token(self._desk.form_key, sign_in.sid),
         )
+
+    def _web_app(self) -> pages.WebApp:
         touch_icon = pages.touch_icon(pages.web_app_icons(self._desk.web_app))
-        page = pages.push_page(
-            offer,
-            stylesheet=f"{self._base}{STYLESHEET_PATH}",
+        return pages.WebApp(
             manifest=f"{self._base}{MANIFEST_PATH}",
             touch_icon=None if touch_icon is None else _icon_url(self._base, touch_icon),
-            list_page=self._page_url(_NEXT_LIST),
         )
-        return HTMLResponse(page, headers=_NO_STORE)
 
-    def _page_url(self, page: str) -> str | None:
-        """The URL of the list or the push page, or None when the desk does not serve it."""
-        path = self._next.get(page)
-        return None if path is None else f"{self._base}{path}"
+    # GET /push
+    async def notices(self, _request: Request) -> Response:
+        return self._see(NOTICES)
 
     # POST /push/subscriptions
     async def subscribe(self, push: PushDesk, request: Request) -> Response:
@@ -598,12 +601,12 @@ class _Desk:
         return self._page(
             500,
             "The desk could not finish this request.",
-            {"content-security-policy": CONTENT_SECURITY_POLICY[PageKind.PLAIN]},
+            {"content-security-policy": CONTENT_SECURITY_POLICY[PageKind.PLAIN], NOSNIFF[0]: NOSNIFF[1]},
         )
 
     def _page(self, status: int, message: str, headers: Mapping[str, str] | None = None) -> Response:
         title = _TITLES.get(status, "Something went wrong")
-        page = pages.message_page(title, message, stylesheet=f"{self._base}{STYLESHEET_PATH}")
+        page = pages.message_page(title, message, stylesheet=f"{self._base}{STYLESHEET_PATH}", nav=self._nav)
         return HTMLResponse(page, status, headers=headers)
 
 

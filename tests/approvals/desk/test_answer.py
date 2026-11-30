@@ -201,6 +201,7 @@ async def test_an_unexpected_failure_still_carries_the_policy(desk: Desk) -> Non
         response = await http.get("/login", params={"ticket": "abc"})
     assert response.status_code == 500
     assert response.headers["content-security-policy"] == POLICY
+    assert response.headers["x-content-type-options"] == "nosniff"
 
 
 async def _signed_in_cookies(desk: Desk) -> dict[str, str]:

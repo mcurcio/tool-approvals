@@ -1,7 +1,7 @@
-"""The desk's Content-Security-Policy, per page, over the in-memory store: the push page and the service worker's
-script may run first-party script and nothing else, and the push page (the one page that links the web app
-manifest) may load the desk's own manifest and icons; every other response, the review page and the answer above
-all, may run no script at all and loads no manifest."""
+"""The desk's Content-Security-Policy, per page, over the in-memory store: with push, the list (which holds the
+notices section) and the service worker's script may run first-party script and nothing else, and the list (the
+one page that links the web app manifest) may load the desk's own manifest and icons; every other response, the
+review page and the answer above all, may run no script at all and loads no manifest."""
 
 from datetime import UTC, datetime
 from typing import Final
@@ -51,12 +51,12 @@ async def test_the_review_page_and_the_answer_carry_the_script_free_policy() -> 
             assert response.headers["content-security-policy"] == SCRIPT_FREE, (response.url, response.status_code)
 
 
-async def test_the_list_and_every_response_but_the_push_page_and_the_worker_carry_the_script_free_policy() -> None:
+async def test_every_response_but_the_list_and_the_worker_carries_the_script_free_policy() -> None:
     async with memory_desk() as desk:
         person = desk.person()
-        await person.browser.visit(f"{DESK_URL}/approvals")
-        stranger = desk.person()  # not signed in: the push page sends it to sign in
-        await stranger.browser.send("GET", f"{DESK_URL}/push")
+        await person.browser.visit(f"{DESK_URL}/push")  # a 303 to the list: signs in plainly first
+        stranger = desk.person()  # not signed in: the list sends it to sign in
+        await stranger.browser.send("GET", f"{DESK_URL}/approvals")
         for method, path in (
             ("GET", "/"),
             ("GET", "/desk.js"),
@@ -75,19 +75,24 @@ async def test_the_list_and_every_response_but_the_push_page_and_the_worker_carr
         responses = _desk_responses(person.browser.visited) + _desk_responses(stranger.browser.visited)
         assert {200, 303, 404, 405, 415} <= {r.status_code for r in responses}
         assert [r.status_code for r in responses if r.url.path == "/push" and r.request.method == "GET"] == [303]
+        assert sorted(r.status_code for r in responses if r.url.path == "/approvals") == [200, 303, 303]
+        for response in responses:
+            assert response.headers["x-content-type-options"] == "nosniff", (response.url, response.status_code)
+        responses = [r for r in responses if not (r.url.path == "/approvals" and r.status_code == 200)]
         for response in responses:
             assert response.headers["content-security-policy"] == SCRIPT_FREE, (response.url, response.status_code)
 
 
-async def test_the_push_page_and_the_service_worker_carry_the_push_policy() -> None:
+async def test_with_push_the_list_and_the_service_worker_carry_the_push_policy() -> None:
     async with memory_desk() as desk:
         person = desk.person()
-        page = await person.browser.visit(f"{DESK_URL}/push")
+        page = await person.browser.visit(f"{DESK_URL}/approvals")
         worker = await person.browser.send("GET", f"{DESK_URL}/push/desk-sw.js")
         for response in (page, worker):
             assert response.status_code == 200, response.url
             assert response.headers["content-security-policy"] == PUSH, response.url
-        assert str(page.url) == f"{DESK_URL}/push"
+            assert response.headers["x-content-type-options"] == "nosniff", response.url
+        assert str(page.url) == f"{DESK_URL}/approvals"
 
 
 async def test_without_push_no_response_allows_script() -> None:

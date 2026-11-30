@@ -1,6 +1,8 @@
-"""The desk as an installable web app, over the in-memory store: with push, the push page links a web app manifest
-whose start_url is the push page and whose scope is the desk's base path, with the configured name and icons (the
-desk's own by default), all served by the desk to a browser without a sign-in; no other page links it."""
+"""The desk as an installable web app, over the in-memory store: with push, the list links a web app manifest whose
+start_url is the list and whose scope is the desk's base path, with the configured name and icons (the desk's own
+by default), all served by the desk to a browser without a sign-in; no other page links it. iOS opens an installed
+app at the page it was added from, so every address that may be added (the root, the list, the old push page) ends
+on the list."""
 
 import json
 import struct
@@ -16,6 +18,7 @@ from tool_approvals.config.views import WebAppIconView, WebAppView
 
 MANIFEST: Final = f"{DESK_URL}/manifest.webmanifest"
 PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
+LIST: Final = f"{DESK_URL}/approvals"
 
 
 class _Links(HTMLParser):
@@ -69,7 +72,7 @@ async def test_the_manifest_is_served_without_a_sign_in_as_application_manifest_
             "id": f"{DESK_URL}/",
             "name": "Approvals",
             "short_name": "Approvals",
-            "start_url": f"{DESK_URL}/push",
+            "start_url": f"{DESK_URL}/approvals",
             "scope": f"{DESK_URL}/",
             "display": "standalone",
             "icons": [
@@ -114,15 +117,13 @@ async def test_the_name_and_icons_are_the_configured_ones() -> None:
         assert (await browser.send("GET", f"{DESK_URL}/icons/2")).status_code == 404
 
 
-async def test_only_the_push_page_links_the_manifest() -> None:
+async def test_only_the_list_links_the_manifest() -> None:
     async with memory_desk() as desk:
         person = desk.person()
-        push = await person.browser.visit(f"{DESK_URL}/push")
-        assert push.status_code == 200
-        assert _manifest_links(push.text) == [MANIFEST]
-        listing = await person.browser.visit(f"{DESK_URL}/approvals")
+        listing = await person.browser.visit(LIST)
         assert listing.status_code == 200
-        assert _manifest_links(listing.text) == []
+        assert _manifest_links(listing.text) == [MANIFEST]
+        assert _manifest_links((await person.browser.visit(f"{DESK_URL}/nowhere")).text) == []
         ticket = await desk.ticket()
         review = await person.browser.visit(f"{DESK_URL}/approvals/{ticket}")
         assert _manifest_links(review.text) == []
@@ -133,9 +134,31 @@ async def test_the_manifest_start_url_is_a_page_the_desk_serves_and_inside_the_s
         person = desk.person()
         manifest = json.loads((await person.browser.send("GET", MANIFEST)).content)
         assert manifest["start_url"].startswith(manifest["scope"])
-        page = await person.browser.visit(manifest["start_url"])  # signs in plainly, then the push page
-        assert page.status_code == 200
+        page = await person.browser.visit(manifest["start_url"])  # signs in plainly, then the list
+        assert (page.status_code, str(page.url)) == (200, LIST)
         assert 'id="push"' in page.text
+
+
+@pytest.mark.parametrize("added_from", ["/", "/approvals", "/push", "/approvals#notices"])
+async def test_the_installed_app_opens_on_the_list_whichever_desk_address_it_was_added_from(added_from: str) -> None:
+    # iOS launches an app added to the Home Screen at the URL it was added from, not the manifest's start_url; a
+    # Chromium browser launches start_url. Either way the app ends on the list, which can register for push.
+    async with memory_desk() as desk:
+        person = desk.person()
+        start_url = json.loads((await person.browser.send("GET", MANIFEST)).content)["start_url"]
+        for launched in (f"{DESK_URL}{added_from}", start_url):
+            page = await person.browser.visit(launched)
+            assert (page.status_code, str(page.url).split("#")[0]) == (200, LIST), launched
+            assert _manifest_links(page.text) == [MANIFEST]
+            assert 'id="push"' in page.text
+
+
+async def test_without_push_the_list_links_no_manifest() -> None:
+    async with memory_desk(push=False) as desk:
+        listing = await desk.person().browser.visit(LIST)
+        assert listing.status_code == 200
+        assert _manifest_links(listing.text) == []
+        assert _touch_icons(listing.text) == []
 
 
 async def test_without_push_there_is_no_manifest_and_no_icons() -> None:
@@ -145,15 +168,15 @@ async def test_without_push_there_is_no_manifest_and_no_icons() -> None:
             assert (await browser.send("GET", f"{DESK_URL}{path}")).status_code == 404, path
 
 
-async def test_the_push_page_names_the_default_192_px_png_its_apple_touch_icon() -> None:
+async def test_the_list_names_the_default_192_px_png_its_apple_touch_icon() -> None:
     async with memory_desk() as desk:
         person = desk.person()
-        push = await person.browser.visit(f"{DESK_URL}/push")
-        assert _touch_icons(push.text) == [f"{DESK_URL}/icons/0"]
+        listing = await person.browser.visit(LIST)
+        assert _touch_icons(listing.text) == [f"{DESK_URL}/icons/0"]
         icon = await person.browser.send("GET", f"{DESK_URL}/icons/0")
         assert _png_size(icon.content) == (192, 192)
-        listing = await person.browser.visit(f"{DESK_URL}/approvals")
-        assert _touch_icons(listing.text) == []
+        ticket = await desk.ticket()
+        assert _touch_icons((await person.browser.visit(f"{DESK_URL}/approvals/{ticket}")).text) == []
 
 
 async def test_the_apple_touch_icon_is_the_configured_png_closest_to_180_px() -> None:
@@ -161,14 +184,14 @@ async def test_the_apple_touch_icon_is_the_configured_png_closest_to_180_px() ->
         icons=(_icon("any", "image/svg+xml"), _icon("512x512"), _icon("152x152"), _icon("192x192 256x256"))
     )
     async with memory_desk(web_app=configured) as desk:
-        push = await desk.person().browser.visit(f"{DESK_URL}/push")
+        push = await desk.person().browser.visit(LIST)
         assert _touch_icons(push.text) == [f"{DESK_URL}/icons/3"]
 
 
-async def test_without_a_png_icon_the_push_page_names_no_apple_touch_icon() -> None:
+async def test_without_a_png_icon_the_list_names_no_apple_touch_icon() -> None:
     configured = WebAppView(icons=(_icon("any", "image/svg+xml"),))
     async with memory_desk(web_app=configured) as desk:
-        push = await desk.person().browser.visit(f"{DESK_URL}/push")
+        push = await desk.person().browser.visit(LIST)
         assert push.status_code == 200
         assert _touch_icons(push.text) == []
         assert _manifest_links(push.text) == [MANIFEST]
@@ -191,11 +214,11 @@ def test_the_touch_icon_choice(icons: tuple[WebAppIconView, ...], chosen: int | 
     assert pages.touch_icon(icons) == chosen
 
 
-async def test_the_push_page_carries_a_hidden_install_hint_for_a_browser_without_push() -> None:
+async def test_the_notices_section_carries_a_hidden_install_hint_for_a_browser_without_push() -> None:
     # desk.js reveals it where the browser has no PushManager or Notification (tests/desk_push.test.mjs); in the
     # page it starts hidden, as plain text, so a browser that can push never shows it.
     async with memory_desk() as desk:
-        push = await desk.person().browser.visit(f"{DESK_URL}/push")
+        push = await desk.person().browser.visit(LIST)
         hint = _parsed(push.text).install_hint
         assert hint is not None
         assert "hidden" in hint

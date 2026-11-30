@@ -1,4 +1,4 @@
-// The push page's script (desk.js) against a stand-in page and browser: without PushManager or Notification
+// The notices section's script (desk.js) against a stand-in page and browser: without PushManager or Notification
 // (Safari in a tab on an iPhone or iPad) it reveals the install hint and offers no button; with them it offers the
 // button and keeps the hint hidden. CI's check job runs this with `node --test`; pytest does not collect it.
 import assert from "node:assert/strict";
@@ -13,7 +13,7 @@ const script = readFileSync(
 
 const element = (extra = {}) => ({ hidden: true, textContent: "", addEventListener() {}, ...extra });
 
-// Runs desk.js in a page holding the push page's elements; `browser` adds the globals the browser offers.
+// Runs desk.js in a page holding the notices section's elements; `browser` adds the globals the browser offers.
 const pushPage = async (browser) => {
   const elements = {
     push: element({ hidden: false, dataset: { serviceWorkerScope: "https://desk.example/push/" } }),

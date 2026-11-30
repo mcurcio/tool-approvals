@@ -322,7 +322,7 @@ approvals: # `approvals migrate` reads only approvals.database
     public_url: https://approvals.example.com
     session_key: { file: /run/secrets/desk-session-key } # at least 32 bytes
     form_key: { file: /run/secrets/desk-form-key } # at least 32 bytes, separate from the session key
-    web_app: # the web app manifest the push page links, so the desk can be installed (Web Push on iOS needs it)
+    web_app: # the web app manifest the list links, so the desk can be installed (Web Push on iOS needs it)
       name: Approvals # default; the installed app's name
       icons: # default: the desk's own
         - { file: /etc/tool-approvals/icon-192.png, sizes: 192x192, type: image/png }
@@ -380,7 +380,7 @@ channels:
 | Key | Meaning |
 |---|---|
 | `kind: webhook` | CloudEvents in structured JSON mode, POSTed to `url` and signed per [Standard Webhooks](https://www.standardwebhooks.com/) with `signing_secret` (`whsec_` followed by the base64 key). `events: notices` sends `approval.waiting` and `approval.resolved`; `events: audit` makes it an audit sink that receives every event |
-| `kind: web_push` | Web Push of `approval.waiting` and `approval.resolved` to every browser an approver registered through the desk, whose groups route the event. `vapid_private_key` is a PEM P-256 private key; `vapid_subject` a `mailto:` or `https:` contact; `push_origins` the push services' https origins: a subscription whose endpoint starts with none of them is refused, and nothing is sent anywhere else. `subscription_max_age` (default `30d`, a positive duration): a subscription receives notices only this long after its last registration, since it routes on the groups its approver held then; approvers renew by revisiting the desk's push page, and someone removed from an approver group stops receiving notices within it. At most one |
+| `kind: web_push` | Web Push of `approval.waiting` and `approval.resolved` to every browser an approver registered through the desk, whose groups route the event. `vapid_private_key` is a PEM P-256 private key; `vapid_subject` a `mailto:` or `https:` contact; `push_origins` the push services' https origins: a subscription whose endpoint starts with none of them is refused, and nothing is sent anywhere else. `subscription_max_age` (default `30d`, a positive duration): a subscription receives notices only this long after its last registration, since it routes on the groups its approver held then; approvers renew by revisiting the desk's list, and someone removed from an approver group stops receiving notices within it. At most one |
 
 Delivery is at least once and in event-id order per channel: [channels](channels.md).
 
