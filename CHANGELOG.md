@@ -1,3 +1,15 @@
+## [0.8.0](https://github.com/mcurcio/tool-approvals/compare/v0.7.0...v0.8.0) (2026-11-30)
+
+### Features
+
+* **desk:** one home page with notices, navigation on every page, green Approve and red Refuse ([5b700f4](https://github.com/mcurcio/tool-approvals/commit/5b700f438503b9c5af654067317e8a117026f61a)), closes [approvals#notices](https://github.com/mcurcio/approvals/issues/notices)
+* **plugin:** wait on a refused call and wake the agent when it is approved ([df83133](https://github.com/mcurcio/tool-approvals/commit/df8313335f93fffce3a1a39152e7914e47279c55))
+
+### Bug Fixes
+
+* **desk:** send nosniff on every response and test agent text on the scripted list ([bf038bc](https://github.com/mcurcio/tool-approvals/commit/bf038bc983037a445774c9219c71137fcb907ad0))
+* **plugin:** keep every waiter failure an outcome and the hook's input the gate's own ([f6357e2](https://github.com/mcurcio/tool-approvals/commit/f6357e2ea1b521128795ee78863d43cf5116d7cb))
+
 ## [0.7.0](https://github.com/mcurcio/tool-approvals/compare/v0.6.0...v0.7.0) (2026-11-29)
 
 ### Features
