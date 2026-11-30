@@ -189,8 +189,8 @@ def _level(person: DeskPerson) -> object:
     return sign_in["level"]
 
 
-@pytest.mark.parametrize(("page", "path"), [("list", "/approvals"), ("push", "/push")])
-async def test_a_signed_in_browser_sent_to_sign_in_for_a_page_goes_straight_to_it(page: str, path: str) -> None:
+async def test_a_signed_in_browser_sent_to_sign_in_for_the_list_goes_straight_to_it() -> None:
+    page, path = "list", "/approvals"
     async with memory_desk() as desk:
         ticket = await desk.ticket()
         person = desk.person()

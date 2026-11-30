@@ -294,7 +294,7 @@ class PushChannel:
     """The Web Push channel as one `ChannelSender`: each event goes to every subscription its approver groups
     route to and that was last registered within `max_age` (by the database's clock), each subscription with its
     own outcome. A subscription routes on the groups its approver held when registering it, so it lapses: an
-    approver keeps notices by registering again (the desk's push page does on each visit), and one removed from a
+    approver keeps notices by registering again (the desk's list does on each visit), and one removed from a
     group stops getting its notices within `max_age`.
 
     - Delivered: that subscription has the event.

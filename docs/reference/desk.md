@@ -6,7 +6,7 @@ The desk is the built-in page where a person reviews one Approval and answers it
 
 **Built now:** one Approval per page, reached by its link (`<public_url>/approvals/<ticket>`); the list of the
 Approvals waiting for the signed-in approver (`<public_url>/approvals`); and, when a Web Push channel is
-configured, registering a browser for push notices from that list. Notices to approvers by CloudEvents webhooks
+configured, registering a browser for push notices in that list's notices section. Notices to approvers by CloudEvents webhooks
 and the Web Push sending itself are configured as channels ([configuration](configuration.md)).
 
 ## A person answering
@@ -51,6 +51,13 @@ first, at most 100. `GET /` redirects to it. Each row links to the Approval's re
 server, tool, requirement and answer deadline, as escaped text with control and direction-changing characters
 shown as visible escapes; never the arguments or the agent's words.
 
+The list is the desk's one home page: its heading says what it holds ("Waiting for your answer", with one line on
+what to do), and with a Web Push channel the notices section sits below the rows. Every desk page (the list, a
+review, a message such as "Not found") opens with the same navigation: **Waiting** links to the list and, with a
+Web Push channel, **Notices** to its notices section (`/approvals#notices`). A desk without the list has no
+navigation. On a review, **Approve** is green and **Refuse** red, in light and in dark (the stylesheet's
+`--approve` and `--refuse` tokens, each with white text at a contrast of at least 4.5:1).
+
 An Approval is listed when it is Waiting and its effective requirement (the stricter of the one it was asked under
 and the one configured now) allows the desk and names one of the person's groups: the same rule the review
 applies. A requirement changed in configuration to drop a group, or to disallow the desk, takes its Approvals off
@@ -58,20 +65,20 @@ the list at once; an answered or expired Approval is never listed.
 
 The list answers nothing, so it needs a sign-in but no step-up: without one, the desk signs the person in plainly
 (`/login?next=list`, no `acr_values` or `max_age`) and comes back to the list. With a sign-in already held,
-`/login?next=list` (and `/login?next=push`) goes straight to the page and starts no new sign-in. A new sign-in
+`/login?next=list` goes straight to the list and starts no new sign-in. A new sign-in
 never replaces one still younger than the session's `Max-Age` at a higher level, so a sign-in started by another
 site (login CSRF) cannot weaken a stepped-up one. A review opened from it asks for
 the requirement's level as usual. The list is sent with `Cache-Control: no-store`.
 
 ## Push notices
 
-With a Web Push channel configured (the desk then always serves the list), the list links to the push page, `GET /push`, which offers **Notify this
-browser** (and **Stop notifying this browser**). Like the list it needs a sign-in but no step-up: without one, the
-desk signs the person in plainly (`/login?next=push`) and comes back to it; it is sent with
-`Cache-Control: no-store`. It is the only desk page that loads a script: one first-party script, `/desk.js`, which
+With a Web Push channel configured (the desk then always serves the list), the list also holds the notices
+section, **Notices on this device**, which offers **Notify this device** (and **Stop notifying this device**).
+`GET /push`, where the notices used to be a page of their own, answers a 303 to `/approvals#notices`. The list is
+then the only desk page that loads a script: one first-party script, `/desk.js`, which
 registers the service worker `/push/desk-sw.js`, asks the browser for a push subscription with the channel's VAPID
 public key, and sends it to the desk. The worker's scope is `/push/`, its script's own directory, so it controls no
-review page and not the list. The key and the other values the script needs are data attributes on the
+page of the desk. The key and the other values the script needs are data attributes on the
 page; there is no inline script. The service worker shows
 a notification for `approval.waiting` with a link to the review, replaces it (the same tag: the ticket) for
 `approval.resolved`, and opens the link on a click; a link that is not the desk's own opens the list instead.
@@ -91,17 +98,17 @@ a notification for `approval.waiting` with a link to the review, replaces it (th
   `desk.form_key` over the session and the word `push`.
 - Registering an endpoint again replaces its subscription; an approver removes only their own.
 - **A subscription lapses.** It routes on the groups the approver held when registering it, so it receives
-  notices only for the channel's `subscription_max_age` (default 30 days) after its last registration. The push
-  page registers the browser's subscription again on every visit while it is subscribed, which renews it:
-  approvers revisit `/push` to keep their notices. Someone removed from an approver group stops receiving its
+  notices only for the channel's `subscription_max_age` (default 30 days) after its last registration. The list
+  registers the browser's subscription again on every visit while it is subscribed, which renews it: an approver
+  who opens the list keeps their notices. Someone removed from an approver group stops receiving its
   notices within `subscription_max_age` at the latest (sooner if they unsubscribe or the push service drops it).
 
-Without a Web Push channel these routes, the push page and both scripts answer 404, and the list does not link
-the push page.
+Without a Web Push channel these routes, `/push` and both scripts answer 404, and the list has no notices
+section, loads no script and links no manifest.
 
 ### Installing the desk as a web app
 
-The push page links a web app manifest, `GET /manifest.webmanifest` (`application/manifest+json`), so a browser
+With a Web Push channel the list links a web app manifest, `GET /manifest.webmanifest` (`application/manifest+json`), so a browser
 can install the desk as an app. iOS and iPadOS deliver Web Push only to a web app added to the Home Screen, so on an
 iPhone or iPad this is how an approver gets notices (iOS and iPadOS 16.4 or later).
 
@@ -109,29 +116,34 @@ iPhone or iPad this is how an approver gets notices (iOS and iPadOS 16.4 or late
 |---|---|
 | `id` | The desk's base path, `<public_url>/`: the installed app keeps one identity even if `start_url` changes |
 | `name`, `short_name` | `desk.web_app.name` (default `Approvals`) |
-| `start_url` | The push page, `<public_url>/push`: the installed app opens where it can register for push |
-| `scope` | The desk's base path, `<public_url>/`: the list and a notice's review open inside the app too |
+| `start_url` | The list, `<public_url>/approvals`: the installed app opens where it can register for push |
+| `scope` | The desk's base path, `<public_url>/`: a notice's review opens inside the app too |
 | `display` | `standalone` |
 | `icons` | `desk.web_app.icons`, each served by the desk at `/icons/<n>`; without any, the desk's own (a check mark, PNG, 192×192 and 512×512) |
 
 The manifest and the icons need no sign-in (a browser fetches the manifest without credentials) and hold nothing
-of anyone's. Without a Web Push channel they answer 404, like the push page. The manifest's scope is wider than the
+of anyone's. Without a Web Push channel they answer 404, like `/push`. The manifest's scope is wider than the
 service worker's (`/push/`), which still controls no page: the scope only decides which pages open inside the
-installed app. The push page also names one of the PNG icons its `apple-touch-icon` (the icon iOS puts on the Home
+installed app. The list also names one of the PNG icons its `apple-touch-icon` (the icon iOS puts on the Home
 Screen): the one closest to 180×180 at or above it, else the largest; with no PNG icon it names none.
+
+**Where the installed app opens.** A Chromium browser opens an installed app at `start_url`; iOS and iPadOS open it
+at the address it was added from, whatever `start_url` says. `<public_url>/`, `/approvals` and `/push` all end on
+the list, so the installed app opens there whichever of them it was added from. A review or a message page links no
+manifest, so adding one of those adds a plain bookmark, not the app.
 
 On an iPhone or iPad:
 
-1. Open the desk's push page, `<public_url>/push`, in Safari and sign in.
+1. Open the desk, `<public_url>/`, in Safari and sign in.
 2. Tap **Share**, then **Add to Home Screen**, and **Add**.
 3. Open the desk from its Home Screen icon (not from Safari) and sign in if asked.
-4. Tap **Notify this browser** and allow notifications when iOS asks.
+4. Under **Notices on this device**, tap **Notify this device** and allow notifications when iOS asks.
 
 In a browser that offers no push (Safari in a tab on an iPhone or iPad, where push reaches only an installed web
-app), the push page shows no button but a hint: add the desk to the Home Screen and open it from there.
+app), the notices section shows no button but a hint: add the desk to the Home Screen and open it from there.
 
-Notices then arrive on that device for as long as the subscription lasts (above); opening the installed app's push
-page renews it.
+Notices then arrive on that device for as long as the subscription lasts (above); opening the installed app
+renews it.
 
 ## What the desk checks in the ID token
 
@@ -177,7 +189,7 @@ Map each `acr` value your provider issues to a level in `assurance`, weakest fir
 | Form token | An HMAC with `desk.form_key` over the session, the ticket and the shown digest: the CSRF defence, and the binding of an answer to the page that showed it |
 | Both keys | At least 32 bytes each, separate, and the same on every replica |
 | HTTPS | The cookie is `Secure`, so serve `public_url` over HTTPS: a TLS-terminating proxy in front of the plain-HTTP approvers listener |
-| Content-Security-Policy | Per page. The push page (`/push`) and the service worker's script (`/push/desk-sw.js`), when served: `default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; manifest-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, so the page runs only the desk's own scripts (never inline script or another origin's), they reach only the desk, and the page loads only the desk's own manifest and icons (a manifest's icons are fetched under its page's `img-src`). Every other response, the review page, the answer, the list, the manifest and the icons included: `default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, which runs no script and links no manifest. The review page holds no script |
+| Content-Security-Policy | Per page. With a Web Push channel, the list (`/approvals`) and the service worker's script (`/push/desk-sw.js`), when served: `default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; manifest-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, so the page runs only the desk's own scripts (never inline script or another origin's), they reach only the desk, and the page loads only the desk's own manifest and icons (a manifest's icons are fetched under its page's `img-src`). Every other response, the review page, the answer, the list without a Web Push channel, `/push`, the manifest and the icons included: `default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, which runs no script and links no manifest. The review page holds no script |
 
 Every answer is stored with the surface, the approver's subject, the group through which they qualified, the
 level the surface vouched, and the sign-in moment.

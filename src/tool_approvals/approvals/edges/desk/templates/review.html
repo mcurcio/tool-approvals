@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block main %}
 <h1>{{ title }}</h1>
+<p class="lede">Check what the agent asked to run. Approve lets the call go ahead; refuse stops it.</p>
 <dl>
 <dt>Agent</dt><dd><code>{{ detail.call.principal | visible }}</code></dd>
 <dt>Server</dt><dd><code>{{ detail.call.server | visible }}</code></dd>
@@ -26,9 +27,9 @@
 <input type="hidden" name="form_token" value="{{ form_token }}">
 <p><label for="comment">Comment (shown to the agent on a refusal)</label></p>
 <p><textarea id="comment" name="comment" rows="3"></textarea></p>
-<p>
-<button type="submit" name="verdict" value="approve">Approve</button>
-<button type="submit" name="verdict" value="refuse">Refuse</button>
+<p class="verdicts">
+<button type="submit" name="verdict" value="approve" class="approve">Approve</button>
+<button type="submit" name="verdict" value="refuse" class="refuse">Refuse</button>
 </p>
 </form>
 {% endif %}

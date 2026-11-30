@@ -3,11 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>{{ title }} · tool approvals</title>
 <link rel="stylesheet" href="{{ stylesheet }}">
 {% block head %}{% endblock %}
 </head>
 <body>
+{% if nav %}
+<header>
+<nav aria-label="Desk">
+<a href="{{ nav.waiting }}"{% if here == "waiting" %} aria-current="page"{% endif %}>Waiting</a>
+{% if nav.notices %}<a href="{{ nav.notices }}">Notices</a>{% endif %}
+</nav>
+</header>
+{% endif %}
 <main>
 {% block main %}{% endblock %}
 </main>

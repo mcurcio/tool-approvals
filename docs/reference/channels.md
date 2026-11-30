@@ -142,7 +142,7 @@ subscribes with the push service its vendor runs, and the desk stores the subscr
 - **Routing.** Each event goes to every subscription whose groups include one of the event's approver groups and
   that was last registered within `subscription_max_age` (default `30d`), by the database's clock. A subscription
   keeps the groups its approver held when registering it, so it lapses: approvers keep their notices by revisiting
-  the desk's push page (`/push`), which registers the subscription again on each visit. Someone removed from an
+  the desk's list (`/approvals`), which registers the subscription again on each visit. Someone removed from an
   approver group stops receiving its notices within `subscription_max_age`. A lapsed subscription stays stored
   (nothing deletes it yet) until the approver renews or removes it, or the push service answers 404 or 410.
 - **Responses.** Each subscription has its own outcome, so one browser never decides another's notices. 2xx is

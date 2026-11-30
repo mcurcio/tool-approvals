@@ -1,7 +1,13 @@
 {% extends "base.html" %}
+{% block head %}{% if push %}<link rel="manifest" href="{{ manifest }}">
+{% if touch_icon %}<link rel="apple-touch-icon" href="{{ touch_icon }}">
+{% endif %}<script src="{{ push.script }}" defer></script>
+{% endif %}{% endblock %}
 {% block main %}
 <h1>{{ title }}</h1>
+<p class="lede">Tool calls an agent asked to run, waiting for you to approve or refuse. Open one to review it.</p>
 {% if rows %}
+<div class="scroll">
 <table>
 <thead><tr><th>Approval</th><th>Agent</th><th>Server</th><th>Tool</th><th>Requirement</th><th>Answer by</th></tr></thead>
 <tbody>
@@ -17,10 +23,22 @@
 {% endfor %}
 </tbody>
 </table>
+</div>
 {% else %}
-<p>Nothing is waiting for you.</p>
+<p class="empty">Nothing is waiting for you.</p>
 {% endif %}
-{% if push_page %}
-<p><a href="{{ push_page }}">Notices in this browser</a></p>
+{% if push %}
+<section id="notices" aria-labelledby="notices-heading">
+<h2 id="notices-heading">Notices on this device</h2>
+<p class="lede">Get a notification here when a tool call starts waiting for you.</p>
+<div id="push" data-application-server-key="{{ push.application_server_key }}" data-push-token="{{ push.token }}" data-subscriptions="{{ push.subscriptions }}" data-service-worker="{{ push.service_worker }}" data-service-worker-scope="{{ push.service_worker_scope }}">
+<p>
+<button type="button" id="push-on" hidden>Notify this device</button>
+<button type="button" id="push-off" hidden>Stop notifying this device</button>
+</p>
+<p id="push-status" role="status"></p>
+<p id="push-install" hidden>This browser cannot get notices here. On an iPhone or iPad, add the desk to the Home Screen and open it from there to turn on notices.</p>
+</div>
+</section>
 {% endif %}
 {% endblock %}

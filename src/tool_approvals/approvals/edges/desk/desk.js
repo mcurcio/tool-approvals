@@ -1,4 +1,4 @@
-// The desk's push page: register this browser for push notices of Approvals waiting for the signed-in approver,
+// The list's notices section: register this browser for push notices of Approvals waiting for the signed-in approver,
 // or stop them. Everything it needs is in the #push section's data attributes; it never reads agent text.
 "use strict";
 
@@ -43,7 +43,7 @@
     off.hidden = !subscribed;
   };
 
-  // The worker's scope is the push page's own directory, never the reviews or the list (it controls none of them).
+  // The worker's scope is its script's own directory, /push/: it controls no page of the desk.
   const scope = settings.serviceWorkerScope;
 
   const subscription = async () => {
@@ -51,7 +51,7 @@
     return registration ? registration.pushManager.getSubscription() : null;
   };
 
-  // The push page lies outside the scope, so navigator.serviceWorker.ready never settles here: wait for the
+  // The list lies outside the scope, so navigator.serviceWorker.ready never settles here: wait for the
   // registration's own worker to activate.
   const activated = (registration) =>
     registration.active
