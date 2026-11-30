@@ -49,18 +49,26 @@ IN_NONE: Final = SignInScript(sub="bob", groups=("c",))
 class _Links(html.parser.HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self.links: list[str] = []
+        self._in_nav = 0
+        self.nav: list[str] = []  # the hrefs of the links in the page's <nav>
+        self.links: list[str] = []  # the hrefs of every other link: the reviews
         self.attributes: list[tuple[str, str | None]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.attributes.extend(attrs)
+        self._in_nav += tag == "nav"
         if tag == "a":
-            self.links.append(str(dict(attrs)["href"]))
+            (self.nav if self._in_nav else self.links).append(str(dict(attrs)["href"]))
+
+    def handle_endtag(self, tag: str) -> None:
+        self._in_nav -= tag == "nav"
 
 
 def _links(text: str) -> list[str]:
+    """The page's links outside its <nav>, after checking the nav links to the list (no push channel here)."""
     parser = _Links()
     parser.feed(text)
+    assert parser.nav == [LIST_URL]
     return parser.links
 
 
@@ -156,6 +164,7 @@ async def test_hostile_principal_server_and_tool_show_on_the_list_as_visible_esc
     text = page.text
     parser = _Links()
     parser.feed(text)
+    assert parser.nav == [LIST_URL]
     assert parser.links == _reviews(result.ticket)
     assert not [name for name, _ in parser.attributes if name.startswith("on")]
     assert not [value for _, value in parser.attributes if "javascript" in (value or "").lower()]
