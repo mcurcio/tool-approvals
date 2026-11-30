@@ -66,6 +66,8 @@ required-version = ">=0.13.5"
 [tool.ruff]
 line-length = 120
 target-version = "py313"
+# The Claude Code plugin's scripts run on the harness's own python3, 3.9 or later: ruff refuses newer syntax there.
+per-file-target-version = { "plugins/claude-code/scripts/**" = "py39" }
 # The wire stubs are generated (scripts/generate_contract.py --check keeps them current).
 extend-exclude = ["src/tool_approvals/contract/**/*_pb2*"]
 

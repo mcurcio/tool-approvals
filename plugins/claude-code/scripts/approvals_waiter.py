@@ -28,10 +28,12 @@ if TYPE_CHECKING:
 PROTOCOL = "2026-07-28"
 CLIENT_NAME = "tool-approvals-waiter"
 # The ticket shape, the same rule as tool-approvals' `kernel.names.is_ticket` (a test keeps the two identical).
-_TICKET_SHAPE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+TICKET_PATTERN = r"[A-Za-z0-9_-]{1,64}"
+_TICKET_SHAPE = re.compile(TICKET_PATTERN)
 _REQUEST_ID = 1
 _LOOPBACK_NAMES = frozenset({"localhost"})
 _MAX_REASON = 500  # how much of a server's or a transport's own words a CannotWait keeps
+MAX_BODY_BYTES = 1 << 20  # the most of one answer the waiter reads: a wait tool's answer is a few hundred bytes
 
 
 def is_ticket(text: str) -> bool:
@@ -92,7 +94,7 @@ class CannotWait:
     reason: str
 
 
-Outcome = Union[Approved, Refused, Expired, Used, Replaced, CannotWait]  # noqa: UP007 (a runtime alias on 3.9)
+Outcome = Union[Approved, Refused, Expired, Used, Replaced, CannotWait]  # a runtime alias: `X | Y` needs 3.10
 
 _TERMINAL: Mapping[str, Outcome] = {
     "approved": Approved(),
@@ -191,22 +193,34 @@ def _hold(ticket: str, route: Route, words: Words | None) -> dict[str, Any] | Ca
     request = urllib.request.Request(  # noqa: S310 (the scheme is checked by _refuse_route)
         route.url, data=json.dumps(body).encode(), headers=headers, method="POST"
     )
-    opener = urllib.request.build_opener(
-        urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=route.ca_file)), _NoRedirects()
-    )
     try:
+        opener = _opener(route)
         with opener.open(request) as response:
             status = response.status
             content_type = response.headers.get("content-type", "")
-            raw = response.read()
+            raw = response.read(MAX_BODY_BYTES + 1)
     except urllib.error.HTTPError as error:
-        status, content_type, raw = error.code, error.headers.get("content-type", ""), error.read()
-    except (OSError, ValueError) as error:  # URLError, TLS and socket errors are OSErrors
+        status, content_type, raw = error.code, error.headers.get("content-type", ""), error.read(MAX_BODY_BYTES + 1)
+    except (OSError, ValueError) as error:  # URLError, TLS, socket and CA-file errors are OSErrors
         return CannotWait(f"the waiter route cannot be reached: {_capped(str(error))}")
+    if len(raw) > MAX_BODY_BYTES:
+        return CannotWait(f"the waiter route answered more than {MAX_BODY_BYTES} bytes")
     message = _jsonrpc_message(raw, content_type)
     if message is None:
         return CannotWait(f"the waiter route answered HTTP {status} without a JSON-RPC response")
     return _structured(message)
+
+
+def _opener(route: Route) -> urllib.request.OpenerDirector:
+    """No redirects; the route's CA bundle, if any; and for http (loopback only) no proxy, which would carry the
+    token in clear. An https route may go through a proxy: its CONNECT tunnel keeps the token inside TLS."""
+    handlers: list[urllib.request.BaseHandler] = [
+        urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=route.ca_file)),
+        _NoRedirects(),
+    ]
+    if urllib.parse.urlsplit(route.url).scheme == "http":
+        handlers.append(urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener(*handlers)
 
 
 def _jsonrpc_message(raw: bytes, content_type: str) -> dict[str, Any] | None:

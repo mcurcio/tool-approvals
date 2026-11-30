@@ -1,6 +1,6 @@
 # Answer event: waking the agent when its call is answered
 
-> **Status:** design gate, not built. **Layer:** system (a new part and its interfaces); the domain model in
+> **Status:** approved 2026-11-30; slice 1 built. **Layer:** system (a new part and its interfaces); the domain model in
 > [system design](system.md#domain-model) stays as agreed, with one refinement (a cause on `still-waiting`, §2).
 > Service and module layers are decided in the slices.
 >
@@ -81,7 +81,8 @@ sessions and the desktop app, under the hood.
 | Background Bash or Monitor tool | Yes on exit | Capped at 30 min to 2 h ([tools-reference](https://code.claude.com/docs/en/tools-reference)) | No cap | **No**: the agent starts it | The agent must remember to |
 
 **Recommendation: a Claude Code plugin with a `PostToolUseFailure` command hook set to `asyncRewake`**, matched on
-the gateway server's tools only (`mcp__<gateway>__.*`, configuration), which also checks the input's
+every MCP tool (`mcp__.*`: a plugin's hook matcher is fixed in `hooks.json`, while the gateway's name is
+configuration), which then keeps only the configured gateway server by the input's `mcp_server.name` and
 `mcp_server.source`, since the docs say to "Base trust decisions on `source` rather than on `name` or the
 `mcp__<server>__` tool-name prefix" ([hooks](https://code.claude.com/docs/en/hooks)). The refused call is an MCP
 error result, which fires the hook with `tool_name`, `tool_input` and `error` ("generally the same text Claude

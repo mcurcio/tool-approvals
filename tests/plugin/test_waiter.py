@@ -2,19 +2,21 @@
 against the wait server as it runs."""
 
 import asyncio
+import string
 from datetime import timedelta
 from pathlib import Path
 from typing import Final
 
 import approvals_waiter as waiter
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from tests.fixtures.certs import TlsFiles, tls_files
 from tests.fixtures.scripted_requests import Script
 from tests.plugin.fake_route import Answer, fake_route, held
 from tests.wait.harness import GATEWAY_BEARER, PRINCIPAL_HEADER, TOOL, WAIT, report, wait_server
+from tool_approvals.kernel import names
 from tool_approvals.kernel.names import Principal, Ticket, WaitId, is_ticket
 from tool_approvals.kernel.requests import WaitState
 from tool_approvals.kernel.words import AgentWords
@@ -131,9 +133,48 @@ def test_text_that_cannot_be_a_ticket_is_never_sent() -> None:
     assert route.received == []
 
 
-@given(st.text(max_size=80))
+def test_the_ticket_shape_is_the_kernels_rule() -> None:
+    assert names._TICKET_SHAPE.pattern == waiter.TICKET_PATTERN
+
+
+@given(st.text(max_size=80) | st.text(alphabet=string.ascii_letters + string.digits + "_-", max_size=80))
+@example("")
+@example("a" * 64)
+@example("a" * 65)
 def test_the_ticket_shape_is_the_kernels(text: str) -> None:
     assert waiter.is_ticket(text) == is_ticket(text)
+
+
+# Every failure is an outcome, never an exception, and the token is never sent where it could be read.
+
+
+def test_a_ca_file_that_is_missing_or_not_a_bundle_cannot_wait(tmp_path: Path) -> None:
+    junk = tmp_path / "junk.pem"
+    junk.write_text("not a certificate")
+    with fake_route([held("approved")]) as route:
+        for ca_file in (str(tmp_path / "missing.pem"), str(junk)):
+            outcome = waiter.wait(TICKET, waiter.Route(url=route.url, tool=WAIT_TOOL, token=TOKEN, ca_file=ca_file))
+            assert isinstance(outcome, waiter.CannotWait)
+
+
+def test_a_loopback_route_is_never_sent_through_a_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    with fake_route([held("approved")]) as proxy, fake_route([held("approved")]) as route:
+        for name in ("no_proxy", "NO_PROXY"):
+            monkeypatch.delenv(name, raising=False)
+        for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"):
+            monkeypatch.setenv(name, proxy.url)
+        outcome = waiter.wait(TICKET, _route(route.url))
+    assert outcome == waiter.Approved()
+    assert proxy.received == []  # the bearer never went to the proxy in clear
+    assert len(route.received) == 1
+
+
+def test_an_answer_over_the_size_cap_cannot_wait() -> None:
+    huge = held("approved")
+    assert huge.result is not None
+    padded = Answer(result={**huge.result, "content": [{"type": "text", "text": "x" * (waiter.MAX_BODY_BYTES + 1)}]})
+    with fake_route([padded]) as route:
+        assert isinstance(waiter.wait(TICKET, _route(route.url)), waiter.CannotWait)
 
 
 # Through the wait server as it runs (a scripted Approvals behind it): the waiter's held call is the wait server's

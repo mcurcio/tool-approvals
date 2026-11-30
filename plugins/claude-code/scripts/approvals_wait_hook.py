@@ -36,49 +36,62 @@ DEFAULT_SOURCES = ("user", "local", "managed", "enterprise", "claudeai")
 DEFAULT_WAIT_TOOL = "approvals-wait_approval_wait"
 MAX_TOOL_CHARS = 200  # how much of a tool name a wake quotes
 
-# The gate's pending refusal (tool-approvals' `gate.core.wording.agent_text`): the wait tool and the ticket, each
-# a JSON string literal. A test keeps this pattern and that wording in step.
+# The gate's pending refusal (tool-approvals' `gate.core.wording.agent_text`), whole: the wait tool and the ticket,
+# each a JSON string literal. A test keeps this pattern and that wording in step. It must be the entire error, not
+# found inside one: a tool behind the gateway can write the gate's words into its own error, the gate writes only
+# these. Whether Claude Code's `error` is exactly the result's text is the live tracer's to show.
 _PENDING = re.compile(
     r"This call needs a person's approval before it can run\. Call the tool \"(?:[^\"\\]|\\.)*\" with the ticket "
-    r"\"([A-Za-z0-9_-]{1,64})\""
+    r"\"(" + waiter.TICKET_PATTERN + r")\" to wait for their answer; once it reports the call approved, make this "
+    r"exact call again, with the same arguments\."
 )
 
 
 @dataclass(frozen=True)
-class Settings:
-    gateway_server: str  # the name the gateway's MCP server is registered under in Claude Code
+class Gateway:
+    server: str  # the name the gateway's MCP server is registered under in Claude Code
     sources: frozenset[str]  # where that server's definition may come from
-    route: waiter.Route
 
 
 def ticket_of(error: str) -> str | None:
     """The ticket a pending refusal names, or None for any other text."""
-    found = _PENDING.search(error)
+    found = _PENDING.fullmatch(error.strip())
     if found is None or not waiter.is_ticket(found.group(1)):
         return None
     return found.group(1)
 
 
-def settings_from(env: Mapping[str, str]) -> Settings | str:
-    """The plugin's options, or what is missing."""
+def _option(env: Mapping[str, str], key: str, default: str = "") -> str:
+    return env.get(OPTION + key, "").strip() or default
 
-    def option(key: str, default: str = "") -> str:
-        return env.get(OPTION + key, "").strip() or default
 
-    missing = [key for key in ("GATEWAY_SERVER", "WAITER_URL", "WAITER_TOKEN") if not option(key)]
-    if missing:
-        return "the plugin is not configured: " + ", ".join(key.lower() for key in missing)
-    sources = frozenset(s.strip() for s in option("GATEWAY_SOURCES", ",".join(DEFAULT_SOURCES)).split(",") if s.strip())
-    route = waiter.Route(
-        url=option("WAITER_URL"),
-        tool=option("WAIT_TOOL", DEFAULT_WAIT_TOOL),
-        token=option("WAITER_TOKEN"),
-        ca_file=option("WAITER_CA_FILE") or None,
+def _not_configured(env: Mapping[str, str], keys: tuple[str, ...]) -> str | None:
+    missing = [key for key in keys if not _option(env, key)]
+    return "the plugin is not configured: " + ", ".join(key.lower() for key in missing) if missing else None
+
+
+def gateway_from(env: Mapping[str, str]) -> Gateway | None:
+    """Which server is the gateway and where it may be defined; None when that is not configured."""
+    server = _option(env, "GATEWAY_SERVER")
+    if not server:
+        return None
+    named = _option(env, "GATEWAY_SOURCES", ",".join(DEFAULT_SOURCES)).split(",")
+    return Gateway(server, frozenset(s.strip() for s in named if s.strip()))
+
+
+def route_from(env: Mapping[str, str]) -> waiter.Route | None:
+    """The waiter route; None when it is not configured."""
+    if not (_option(env, "WAITER_URL") and _option(env, "WAITER_TOKEN")):
+        return None
+    return waiter.Route(
+        url=_option(env, "WAITER_URL"),
+        tool=_option(env, "WAIT_TOOL", DEFAULT_WAIT_TOOL),
+        token=_option(env, "WAITER_TOKEN"),
+        ca_file=_option(env, "WAITER_CA_FILE") or None,
     )
-    return Settings(option("GATEWAY_SERVER"), sources, route)
 
 
-def from_gateway(event: Mapping[str, Any], settings: Settings) -> bool:
+def from_gateway(event: Mapping[str, Any], gateway: Gateway) -> bool:
     """Whether `event` is a failed call of the configured gateway's server, defined where the installation trusts.
     Trust rests on `mcp_server.source` and its name, never on the tool name's prefix."""
     server = event.get("mcp_server")
@@ -86,8 +99,8 @@ def from_gateway(event: Mapping[str, Any], settings: Settings) -> bool:
         event.get("hook_event_name") == "PostToolUseFailure"
         and event.get("is_interrupt") is not True
         and isinstance(server, dict)
-        and server.get("name") == settings.gateway_server
-        and server.get("source") in settings.sources
+        and server.get("name") == gateway.server
+        and server.get("source") in gateway.sources
     )
 
 
@@ -119,17 +132,26 @@ def run(stdin: IO[str], stderr: IO[str], env: Mapping[str, str]) -> int:  # noqa
     ticket = ticket_of(error) if isinstance(error, str) else None
     if ticket is None or not isinstance(tool, str):
         return QUIET
-    settings = settings_from(env)
-    if isinstance(settings, str):
-        stderr.write(f"tool-approvals: {settings}\n")
-        return MISCONFIGURED
-    if not from_gateway(event, settings):
+    gateway = gateway_from(env)
+    if gateway is None:
+        # Which server is the gateway is not known, so neither is whether this failure is the gateway's: say so,
+        # off the agent's path (with no route either, all three keys are named).
+        return _misconfigured(stderr, env, ("GATEWAY_SERVER", "WAITER_URL", "WAITER_TOKEN"))
+    if not from_gateway(event, gateway):
         return QUIET
-    wake = wake_text(tool, ticket, waiter.wait(ticket, settings.route))
+    route = route_from(env)
+    if route is None:
+        return _misconfigured(stderr, env, ("WAITER_URL", "WAITER_TOKEN"))
+    wake = wake_text(tool, ticket, waiter.wait(ticket, route))
     if wake is None:
         return QUIET
     stderr.write(wake + "\n")
     return WAKE
+
+
+def _misconfigured(stderr: IO[str], env: Mapping[str, str], keys: tuple[str, ...]) -> int:
+    stderr.write(f"tool-approvals: {_not_configured(env, keys)}\n")
+    return MISCONFIGURED
 
 
 if __name__ == "__main__":
