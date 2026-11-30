@@ -166,7 +166,7 @@ async def test_a_hold_ends_still_waiting_at_max_hold(tls: TlsFiles) -> None:
     assert _text(result) == (
         "No person has answered yet, and this wait has ended. Wait again with the same ticket to keep waiting."
     )
-    assert result.structured_content == {"state": "still-waiting"}
+    assert result.structured_content == {"state": "still-waiting", "cause": "hold-ended"}
 
 
 async def test_stopping_ends_a_held_call_still_waiting_and_the_server_exits_0(tls: TlsFiles) -> None:
@@ -182,7 +182,7 @@ async def test_stopping_ends_a_held_call_still_waiting_and_the_server_exits_0(tl
         # Awaited once the client has closed: an idle TLS connection a client keeps open holds uvicorn's stop until
         # the TLS close completes, which the serving layer owns.
         assert await asyncio.wait_for(running.serving, 10) == 0
-    assert result.structured_content == {"state": "still-waiting"}
+    assert result.structured_content == {"state": "still-waiting", "cause": "hold-ended"}
 
 
 # Acceptance: an unknown wait id is a JSON-RPC error.

@@ -1,0 +1,12 @@
+{
+  "name": "tool-approvals",
+  "description": "The tool-approvals harness adapters",
+  "owner": { "name": "The tool-approvals contributors" },
+  "plugins": [
+    {
+      "name": "tool-approvals",
+      "source": "./plugins/claude-code",
+      "description": "Waits on a tool call that needs a person's approval and wakes the agent when it is approved"
+    }
+  ]
+}

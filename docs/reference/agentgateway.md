@@ -104,6 +104,68 @@ binds:
 `approvals-wait_approval_wait`: put that name in `gate.ext_mcp.exposed_wait_tool`, which the refusal tells the
 agent to call.
 
+### The waiter route
+
+A harness adapter (such as the Claude Code plugin in `plugins/claude-code`) waits on the agent's refused call itself,
+so it needs a credential that can wait and do nothing else. `jwtAuth` sits on a route, and every target on the route
+shares it, so the agent's own token reaches every tool. The waiter route is a second route, on a listener of its
+own (its own port, or its own hostname), whose only target is the wait target and whose `jwtAuth` accepts only a
+waiter audience:
+
+```yaml
+- port: 3001
+  listeners:
+  - name: waiter
+    protocol: HTTP
+    routes:
+    - name: waiter
+      matches:
+      - path:
+          exact: /mcp
+      backends:
+      - mcp:
+          targets:
+          - name: approvals-wait      # the same target, configured exactly as on the agents' route
+            mcp:
+              host: https://wait.example.com:8443/mcp
+            policies:
+              backendTLS:
+                root: /etc/gateway/ca.pem
+              backendAuth:
+                key: <bearer of the gateway-wait-route entry>
+              http:
+                requestTimeout: 960s
+              transformations:
+                request:
+                  set:
+                    x-approvals-principal: jwt.sub
+          prefixMode: always
+      policies:
+        transformations:
+          request:
+            remove:
+            - x-approvals-principal
+        jwtAuth:
+          mode: strict
+          providers:
+          - issuer: https://agents.example.com
+            audiences:
+            - approvals-waiter
+            jwks:
+              file: /etc/gateway/agents-jwks.json
+```
+
+| Setting | Why |
+|---|---|
+| One target, the wait target, set as on the agents' route | A waiter token reaches the wait tool alone, under the same tool name (`prefixMode: always`). The principal header is written from the same expression, so a wait opened here is the same principal's as the agent's |
+| `jwtAuth` audiences: the waiter audience only | An agent's token is refused here, and a waiter token (carrying the agent's principal as `sub` and the waiter audience) is refused on the agents' route, whose `jwtAuth` accepts only the agents' audience. How your identity provider issues such a token is its own configuration |
+| No guardrail | The route reaches nothing the gate judges: the gate passes the wait route's calls without policy anyway |
+| `requestTimeout` above `wait.max_hold` | As on the agents' route: a held call sends nothing until its hold ends |
+
+A waiter token can only wait, as its principal, on that principal's own tickets, which the agent may already do.
+The end-to-end suite renders this route beside the agents' (`tests/e2e/agentgateway.py`, `waiter_route`) and waits
+through it.
+
 ## The gate's side
 
 The matching sections of the [reference configuration](configuration.md):

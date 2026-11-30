@@ -17,6 +17,7 @@ from tool_approvals.auth.registry import issue_bearer
 from tool_approvals.config.views import ListenerView, RequestsClientView, TlsView
 from tool_approvals.contract.calls.v1 import calls_pb2
 from tool_approvals.contract.requests.v1 import requests_pb2, requests_pb2_grpc
+from tool_approvals.contract_mapping.requests import wait_report
 from tool_approvals.kernel.calls import RejectReason
 from tool_approvals.kernel.names import Principal, RequirementName, ServerName, Ticket, WaitId
 from tool_approvals.kernel.requests import (
@@ -30,6 +31,7 @@ from tool_approvals.kernel.requests import (
     Rejected,
     RequestResult,
     RequestsUnavailable,
+    StillWaitingCause,
     Ticketed,
     TicketError,
     TooManyWaits,
@@ -50,8 +52,18 @@ AGENT = Principal("agent-1")
 OPENED = datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=UTC)
 
 
-def _report(state: WaitState, comment: str | None = None) -> WaitReport:
-    return WaitReport(state, comment, OPENED, OPENED + timedelta(seconds=7), timedelta(minutes=70))
+def _report(
+    state: WaitState, comment: str | None = None, cause: StillWaitingCause = StillWaitingCause.REPLACED
+) -> WaitReport:
+    """A report in `state`; a still-waiting one with `cause`."""
+    return WaitReport(
+        state,
+        comment,
+        OPENED,
+        OPENED + timedelta(seconds=7),
+        timedelta(minutes=70),
+        cause if state is WaitState.STILL_WAITING else None,
+    )
 
 
 @pytest.fixture
@@ -331,3 +343,16 @@ async def test_a_plaintext_server_is_unavailable_and_gets_no_bearer(tls: TlsFile
     finally:
         await client.close()
         await server.stop(None)
+
+
+@pytest.mark.parametrize("cause", list(StillWaitingCause))
+async def test_a_still_waiting_report_keeps_its_cause_on_the_wire(scripted: Scripted, cause: StillWaitingCause) -> None:
+    still = _report(WaitState.STILL_WAITING, cause=cause)
+    scripted.script.reports[WAIT] = [still]
+    assert [report async for report in scripted.client.await_outcome(WAIT, AGENT)] == [still]
+
+
+def test_a_still_waiting_report_without_a_cause_is_read_as_replaced() -> None:
+    # An Approvals that predates the cause ends a wait still waiting only by replacing it.
+    reply = requests_pb2.AwaitOutcomeResponse(bound=True, still_waiting=requests_pb2.StillWaiting())
+    assert wait_report(reply).cause is StillWaitingCause.REPLACED

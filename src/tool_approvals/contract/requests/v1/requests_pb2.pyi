@@ -510,14 +510,38 @@ Global___Cancelled: _TypeAlias = Cancelled  # noqa: Y015
 
 @_typing.final
 class StillWaiting(_message.Message):
+    """No outcome yet, and this wait is over. Approvals ends a wait so only when a newer wait on the same ticket replaces
+    it; the wait server also reports HOLD_ENDED for a hold it cut short. UNSPECIFIED, from an Approvals that predates
+    the cause, is read as REPLACED, the only cause such an Approvals has.
+    """
+
     DESCRIPTOR: _descriptor.Descriptor
 
+    class _Cause:
+        ValueType = _typing.NewType("ValueType", _builtins.int)
+        V: _TypeAlias = ValueType  # noqa: Y015
+
+    class _CauseEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[StillWaiting._Cause.ValueType], _builtins.type):
+        DESCRIPTOR: _descriptor.EnumDescriptor
+        CAUSE_UNSPECIFIED: StillWaiting._Cause.ValueType  # 0
+        CAUSE_HOLD_ENDED: StillWaiting._Cause.ValueType  # 1
+        CAUSE_REPLACED: StillWaiting._Cause.ValueType  # 2
+
+    class Cause(_Cause, metaclass=_CauseEnumTypeWrapper): ...
+    CAUSE_UNSPECIFIED: StillWaiting.Cause.ValueType  # 0
+    CAUSE_HOLD_ENDED: StillWaiting.Cause.ValueType  # 1
+    CAUSE_REPLACED: StillWaiting.Cause.ValueType  # 2
+
+    CAUSE_FIELD_NUMBER: _builtins.int
+    cause: Global___StillWaiting.Cause.ValueType
     def __init__(
         self,
+        *,
+        cause: Global___StillWaiting.Cause.ValueType = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["cause", b"cause"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

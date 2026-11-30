@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 from ruamel.yaml import YAML
 
-from tests.e2e import stack
+from tests.e2e import agentgateway, stack
+from tests.e2e.agents import AUDIENCE, WAITER_AUDIENCE
 
 _YAML = YAML(typ="safe", pure=True)
 
@@ -59,3 +60,20 @@ async def test_compose_refuses_a_port_it_does_not_publish(tmp_path: Path) -> Non
     compose = stack.Compose(tmp_path, "unused")
     with pytest.raises(stack.ComposeError, match="not in PUBLISHED"):
         await compose.port("gate", stack.HEALTH_PORT)
+
+
+def test_the_waiter_route_is_the_wait_target_alone_for_the_waiter_audience(tmp_path: Path) -> None:
+    rendered = stack.render(tmp_path, guardrails=True)
+    binds = _YAML.load(rendered.directory / "mounted" / "agentgateway.yaml")["binds"]
+    (agents_bind,) = [bind for bind in binds if bind["port"] == agentgateway.PORT]
+    (waiter_bind,) = [bind for bind in binds if bind["port"] == agentgateway.WAITER_PORT]
+    ((agents_route,),) = [listener["routes"] for listener in agents_bind["listeners"]]
+    ((route,),) = [listener["routes"] for listener in waiter_bind["listeners"]]
+    (backend,) = route["backends"]
+    agents_wait = [t for t in agents_route["backends"][0]["mcp"]["targets"] if t["name"] == stack.WAIT_SERVER]
+    assert backend["mcp"]["targets"] == agents_wait  # the same wait target, and nothing else
+    (provider,) = route["policies"]["jwtAuth"]["providers"]
+    assert provider["audiences"] == [WAITER_AUDIENCE]
+    assert agents_route["policies"]["jwtAuth"]["providers"][0]["audiences"] == [AUDIENCE]
+    assert route["policies"]["transformations"] == {"request": {"remove": [stack.PRINCIPAL_HEADER]}}
+    assert "mcpGuardrails" not in route["policies"]

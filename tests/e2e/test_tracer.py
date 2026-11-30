@@ -7,12 +7,16 @@ third call asks afresh. The same refusal and claim through Envoy's ext_authz, an
 caller. Then an integrated surface answers instead of the desk: holding its own bearer it reviews over gRPC (the
 exact argument bytes and the digest), vouches an assurance above its cap over JSON and is refused, then approves
 over gRPC as a passkey sign-in 5 s old with the digest; the wait answers approved and the repeat runs once.
+Last, the answer-event tracer's gateway side: the plugin's waiter holds the wait through agentgateway's waiter route
+with a waiter token, opening it again each time the short hold ends, until a desk approval; the repeat runs once. A
+waiter token reaches no tool on the agents' route and no other tool on its own; an agent's token is refused there.
 
 The stack runs a short max_hold, so the held call ends on its own, and agentgateway's request timeout on the wait
 target above it, as a deployment must keep it: on the 2026-07-28 protocol the wait server sends nothing until a
 hold ends, and agentgateway ends a call that outlives its request timeout with a JSON-RPC error.
 """
 
+import asyncio
 import base64
 import json
 import ssl
@@ -20,11 +24,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
+import approvals_waiter as waiter
 import httpx
 import pytest
 
 from tests.conformance.gateways import GatewayUnderTest
-from tests.e2e.modern import modern_client
+from tests.e2e.agents import WAITER_AUDIENCE
+from tests.e2e.clients import GatewayError, HttpMcpGateway
+from tests.e2e.modern import ModernMcp, modern_client
 from tests.e2e.stack import APPROVER_GROUP, GATED_TOOL, REQUIREMENT, TOOL_SERVERS, Stack, stack
 from tests.e2e.surface import answer_request
 from tests.e2e.verdicts import EXPOSED_WAIT_TOOL, ticket_of
@@ -77,7 +84,7 @@ async def _through_agentgateway(st: Stack) -> None:
     plain = modern_client(gateway, st.agents, principal, tasks=False)
     held = await plain.call_tool(EXPOSED_WAIT_TOOL, {"ticket": ticket})
     assert held["resultType"] == "complete", held
-    assert held["structuredContent"] == {"state": "still-waiting"}, held
+    assert held["structuredContent"] == {"state": "still-waiting", "cause": "hold-ended"}, held
 
     tasks = modern_client(gateway, st.agents, principal, tasks=True)
     task = await tasks.call_tool(EXPOSED_WAIT_TOOL, {"ticket": ticket})
@@ -171,9 +178,46 @@ async def _through_an_integrated_surface(st: Stack) -> None:
     await _repeat_runs_once_then_asks_again(st, gateway, principal, ticket)
 
 
+async def _never_runs(client: ModernMcp, tool: str) -> None:
+    """The call is refused: a JSON-RPC or HTTP error, or a tool error."""
+    try:
+        result = await client.call_tool(tool, {})
+    except GatewayError:
+        return
+    assert result.get("isError"), result
+
+
+async def _through_the_waiter_route(st: Stack) -> None:
+    gateway, principal = st.gateways["agentgateway"], "tracer-waiter"
+    assert isinstance(gateway, HttpMcpGateway)
+    ticket = ticket_of(await gateway.call(principal, GATED_SERVER, GATED_TOOL, ARGUMENTS))
+    waiter_token = st.agents.token(principal, WAITER_AUDIENCE)
+
+    # An agent's token is refused on the waiter route; a waiter token reaches no tool on the agents' route, and no
+    # tool but the wait on its own.
+    refused = await asyncio.to_thread(
+        waiter.wait, ticket, waiter.Route(st.waiter_url, EXPOSED_WAIT_TOOL, st.agents.token(principal))
+    )
+    assert isinstance(refused, waiter.CannotWait), refused
+    gated, before = gateway.tool_of(GATED_SERVER, GATED_TOOL), len(st.echo.received())
+    for url in (gateway.url_of(GATED_SERVER), st.waiter_url):
+        await _never_runs(ModernMcp(url, waiter_token, tasks=False), gated)
+    assert len(st.echo.received()) == before
+
+    held = asyncio.create_task(
+        asyncio.to_thread(waiter.wait, ticket, waiter.Route(st.waiter_url, EXPOSED_WAIT_TOOL, waiter_token))
+    )
+    await asyncio.sleep(MAX_HOLD.total_seconds() * 2)  # at least one hold ends and is opened again
+    assert not held.done()
+    assert await st.desk.answer(ticket, "approve", acr=APPROVING_ACR) == RECORDED
+    assert await asyncio.wait_for(held, 30) == waiter.Approved()
+    await _repeat_runs_once_then_asks_again(st, gateway, principal, ticket)
+
+
 async def test_tracer(tmp_path: Path) -> None:
     async with stack(tmp_path, max_hold=MAX_HOLD, wait_request_timeout=WAIT_REQUEST_TIMEOUT) as st:
         await _through_agentgateway(st)
         await _through_envoy(st)
         await _through_the_check_api(st)
         await _through_an_integrated_surface(st)
+        await _through_the_waiter_route(st)

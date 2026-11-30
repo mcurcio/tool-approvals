@@ -66,6 +66,8 @@ required-version = ">=0.13.5"
 [tool.ruff]
 line-length = 120
 target-version = "py313"
+# The Claude Code plugin's scripts run on the harness's own python3, 3.9 or later: ruff refuses newer syntax there.
+per-file-target-version = { "plugins/claude-code/scripts/**" = "py39" }
 # The wire stubs are generated (scripts/generate_contract.py --check keeps them current).
 extend-exclude = ["src/tool_approvals/contract/**/*_pb2*"]
 
@@ -84,8 +86,9 @@ ban-relative-imports = "all"
 [tool.mypy]
 strict = true
 python_version = "3.13"
-files = ["src", "tests", "scripts"]
-mypy_path = "src"
+files = ["src", "tests", "scripts", "plugins/claude-code/scripts"]
+# The Claude Code plugin's scripts are plain modules beside each other, as the plugin runs them.
+mypy_path = "src:plugins/claude-code/scripts"
 warn_unreachable = true
 
 # xds-protos ships Envoy's ext_authz messages and stubs without type information (nothing is vendored), and
@@ -101,6 +104,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["plugins/claude-code/scripts"]  # the plugin's scripts import each other as plain modules
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 xfail_strict = true
 timeout = 60

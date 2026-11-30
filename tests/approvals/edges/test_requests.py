@@ -24,6 +24,7 @@ from tool_approvals.kernel.requests import (
     Refused,
     Rejected,
     RequestsUnavailable,
+    StillWaitingCause,
     Ticketed,
     TicketError,
     TooManyWaits,
@@ -139,7 +140,9 @@ async def test_await_outcome_reports_every_terminal_kind(edge: Edge) -> None:
     expired = await _ticket(edge, call_ref("/expired"))
     first = await _wait(edge, expired)
     replaced = await _wait(edge, expired)  # the principal's earlier wait on the ticket ends
-    assert [r.state for r in await _reports(edge.waiter, first)] == [WaitState.STILL_WAITING]
+    assert [(r.state, r.cause) for r in await _reports(edge.waiter, first)] == [
+        (WaitState.STILL_WAITING, StillWaitingCause.REPLACED)
+    ]
     await edge.world.age(expired)
     assert await edge.hook.claim(call_ref("/expired"), HUMAN.name) == NotApproved()  # passes the deadline
     assert [r.state for r in await _reports(edge.waiter, replaced)] == [WaitState.EXPIRED]

@@ -9,7 +9,14 @@ from datetime import timedelta
 from typing import Final, Literal
 
 from tool_approvals.kernel.names import Principal, Ticket, WaitId, is_ticket
-from tool_approvals.kernel.requests import RequestsUnavailable, TicketError, TooManyWaits, WaitReport, WaitState
+from tool_approvals.kernel.requests import (
+    RequestsUnavailable,
+    StillWaitingCause,
+    TicketError,
+    TooManyWaits,
+    WaitReport,
+    WaitState,
+)
 from tool_approvals.kernel.timeouts import Stopped, StopSignal, TimedOut, Timeouts
 from tool_approvals.kernel.words import AgentWords, WordsError
 from tool_approvals.wait.core.ports import WaitRequests
@@ -39,7 +46,7 @@ type OpenTaskResult = TaskOpened | HoldResult  # Held when the first report is a
 
 _OpenRefused: Final = (TicketError, WordsError, TooManyWaits)  # StrEnums are strs too: test the refusals
 # A hold, or a task's opening, cut short by max_hold or the stop: no outcome yet, the agent waits again.
-_CUT_SHORT: Final = WaitReport(WaitState.STILL_WAITING, None, None, None, None)
+_CUT_SHORT: Final = WaitReport(WaitState.STILL_WAITING, None, None, None, None, StillWaitingCause.HOLD_ENDED)
 
 
 class WaitCore:

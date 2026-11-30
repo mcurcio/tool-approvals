@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "PostToolUseFailure": [
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": ["-E", "-s", "${CLAUDE_PLUGIN_ROOT}/scripts/approvals_wait_hook.py"],
+            "asyncRewake": true,
+            "timeout": 8100
+          }
+        ]
+      }
+    ]
+  }
+}

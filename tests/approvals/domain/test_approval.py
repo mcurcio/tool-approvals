@@ -41,7 +41,7 @@ from tool_approvals.approvals.domain.approval import (
 )
 from tool_approvals.kernel.calls import shown_digest
 from tool_approvals.kernel.names import CallerName, Digest, Ticket
-from tool_approvals.kernel.requests import Claimed, NotApproved, TicketError, WaitState
+from tool_approvals.kernel.requests import Claimed, NotApproved, StillWaitingCause, TicketError, WaitState
 from tool_approvals.kernel.requirements import AnswerError, AnswerFacts, Requirement, SurfaceRule
 from tool_approvals.kernel.words import AgentWords
 
@@ -416,6 +416,9 @@ def test_a_wait_is_only_the_owners_and_replaces_the_owners_live_one() -> None:
     assert isinstance(first, Wait)
     assert isinstance(second, Wait)
     assert (first.outcome, second.outcome, second.principal) == (WaitState.STILL_WAITING, None, AGENT)
+    replaced = approval.report(stored(first), NOW)
+    assert (replaced.state, replaced.cause) == (WaitState.STILL_WAITING, StillWaitingCause.REPLACED)
+    assert approval.report(stored(second), NOW).cause is None
     assert approval.version == 3
     assert approval.events == []  # waits are not events
 

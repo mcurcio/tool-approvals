@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import Final, assert_never
 
-from tool_approvals.kernel.requests import TicketError, TooManyWaits, WaitReport, WaitState
+from tool_approvals.kernel.requests import StillWaitingCause, TicketError, TooManyWaits, WaitReport, WaitState
 from tool_approvals.kernel.wording import comment_sentence
 from tool_approvals.kernel.words import MAX_REASON_CHARS, MAX_WORK_REF_CHARS, WordsError
 from tool_approvals.wait.core.hold import UnknownTicket, WaitUnavailable
@@ -22,10 +22,16 @@ _STATES: Final = {
         "The approval for this call was already used. Make the original call again to ask for a new approval."
     ),
     WaitState.CANCELLED: "This wait was cancelled. Wait again with the same ticket if you still need the answer.",
-    WaitState.STILL_WAITING: (
+    WaitState.UNKNOWN_WAIT: "This wait is not known. Wait again with the ticket the refused call gave you.",
+}
+_STILL_WAITING: Final[Mapping[StillWaitingCause, str]] = {
+    StillWaitingCause.HOLD_ENDED: (
         "No person has answered yet, and this wait has ended. Wait again with the same ticket to keep waiting."
     ),
-    WaitState.UNKNOWN_WAIT: "This wait is not known. Wait again with the ticket the refused call gave you.",
+    StillWaitingCause.REPLACED: (
+        "No person has answered yet, and a newer wait on the same ticket replaced this one: that wait reports the "
+        "answer. Waiting again here would end that wait in turn."
+    ),
 }
 # UNKNOWN_TICKET alone: another principal's ticket reaches here as unknown too (`hold.UnknownTicket`).
 _TICKET_ERRORS: Final[Mapping[UnknownTicket, str]] = {
@@ -57,6 +63,8 @@ def next_step(report: WaitReport) -> str:
     if report.state is WaitState.REFUSED:
         said = comment_sentence(report.comment)
         return f"A person refused the call. {said} Making the call again is refused while their answer stands."
+    if report.cause is not None:  # exactly the still-waiting reports (kernel.requests.WaitReport)
+        return _STILL_WAITING[report.cause]
     return _STATES[report.state]
 
 

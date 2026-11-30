@@ -84,19 +84,35 @@ class WaitState(StrEnum):
     EXPIRED = "expired"
     USED = "used"
     CANCELLED = "cancelled"
-    # No outcome yet, but this wait is over: its hold reached max_hold or the server is stopping, or the principal
-    # opened another wait on the same ticket. The agent calls again.
+    # No outcome yet, but this wait is over, for the report's StillWaitingCause.
     STILL_WAITING = "still-waiting"
     UNKNOWN_WAIT = "unknown-wait"
 
 
+class StillWaitingCause(StrEnum):
+    """Why a wait ended STILL_WAITING, which decides whether waiting again helps."""
+
+    # The hold reached max_hold, or the wait server is stopping: the wait server says so; wait again.
+    HOLD_ENDED = "hold-ended"
+    # The principal opened a newer wait on the same ticket, which ended this one: Approvals says so; that wait
+    # reports the outcome, so waiting again here would only end it in turn.
+    REPLACED = "replaced"
+
+
 @dataclass(frozen=True, slots=True)
 class WaitReport:
+    """`cause` is set exactly when `state` is STILL_WAITING (ValueError otherwise)."""
+
     state: WaitState
     comment: str | None  # the approver's comment on a refusal; None otherwise
     opened_at: datetime | None  # None only for UNKNOWN_WAIT
     updated_at: datetime | None
     ttl: timedelta | None  # how long the wait can last from opened_at: answer deadline + use window
+    cause: StillWaitingCause | None = None
+
+    def __post_init__(self) -> None:
+        if (self.state is WaitState.STILL_WAITING) != (self.cause is not None):
+            raise ValueError("a wait report has a cause exactly when it is still-waiting")
 
 
 class RequestsUnavailable(Exception):

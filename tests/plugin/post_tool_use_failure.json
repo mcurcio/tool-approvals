@@ -1,0 +1,19 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000000",
+  "transcript_path": "/path/to/transcript.jsonl",
+  "cwd": "/path/to/project",
+  "permission_mode": "default",
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "mcp__gateway__files_read_file",
+  "tool_input": {
+    "path": "/srv/reports/q3.txt"
+  },
+  "tool_use_id": "toolu_01EXAMPLE",
+  "error": "This call needs a person's approval before it can run. Call the tool \"approvals-wait_approval_wait\" with the ticket \"dGlja2V0LTAxMjM0NTY3ODk\" to wait for their answer; once it reports the call approved, make this exact call again, with the same arguments.",
+  "is_interrupt": false,
+  "duration_ms": 412,
+  "mcp_server": {
+    "name": "gateway",
+    "source": "user"
+  }
+}

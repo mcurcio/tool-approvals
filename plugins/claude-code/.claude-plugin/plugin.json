@@ -1,0 +1,46 @@
+{
+  "name": "tool-approvals",
+  "description": "Waits on a tool call that needs a person's approval and wakes the agent when it is approved",
+  "author": { "name": "The tool-approvals contributors" },
+  "repository": "https://github.com/mcurcio/tool-approvals",
+  "license": "MIT",
+  "keywords": ["approvals", "mcp", "guardrail"],
+  "userConfig": {
+    "gateway_server": {
+      "type": "string",
+      "title": "Gateway MCP server",
+      "description": "The name your gateway's MCP server is registered under in Claude Code (as `claude mcp list` shows it)",
+      "required": true
+    },
+    "gateway_sources": {
+      "type": "string",
+      "title": "Trusted server sources",
+      "description": "Comma-separated Claude Code MCP sources the gateway server may be defined in",
+      "default": "user,local,managed,enterprise,claudeai"
+    },
+    "waiter_url": {
+      "type": "string",
+      "title": "Waiter route",
+      "description": "The waiter route's MCP endpoint at your gateway (https)",
+      "required": true
+    },
+    "wait_tool": {
+      "type": "string",
+      "title": "Wait tool",
+      "description": "The wait tool's name on the waiter route",
+      "default": "approvals-wait_approval_wait"
+    },
+    "waiter_token": {
+      "type": "string",
+      "title": "Waiter token",
+      "description": "A token for the waiter route only: your agent's principal, the waiter audience",
+      "required": true,
+      "sensitive": true
+    },
+    "waiter_ca_file": {
+      "type": "file",
+      "title": "Waiter route CA",
+      "description": "A CA bundle for the waiter route's certificate; leave empty to trust the system's"
+    }
+  }
+}
