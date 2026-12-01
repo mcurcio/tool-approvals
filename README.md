@@ -213,7 +213,7 @@ The [system design](docs/design/system.md#design-rules), the
 A client that declares the [Tasks extension](https://modelcontextprotocol.io/seps/2663-tasks-extension) gets a
 **Wait Task** from `approval_wait` and polls `tasks/get` until the approval is decided; other clients get a held
 wait ([the wait tool](docs/reference/wait.md)). The gated call itself is not turned into a Task: behind a gateway, `tasks/*` follow-ups can skip the
-gateway's hook, so a gated call that declares Tasks is refused. A later executor that returns the gated call as a
+gateway's hook, so every call that declares Tasks is refused, gated or not, except the wait tool's. A later executor that returns the gated call as a
 Task has a reserved place in the contracts and needs no breaking change.
 
 ## Roadmap
