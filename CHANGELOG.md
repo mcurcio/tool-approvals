@@ -1,3 +1,9 @@
+## [0.8.1](https://github.com/mcurcio/tool-approvals/compare/v0.8.0...v0.8.1) (2026-12-01)
+
+### Bug Fixes
+
+* **gate:** say every call that declares Tasks is refused, and test it on every adapter ([548bfd7](https://github.com/mcurcio/tool-approvals/commit/548bfd72c97fe7954666db69fac37723e1864d33))
+
 ## [0.8.0](https://github.com/mcurcio/tool-approvals/compare/v0.7.0...v0.8.0) (2026-11-30)
 
 ### Features
