@@ -35,7 +35,11 @@ def verdict_field(verdict: CheckVerdict) -> str:
 
 def assert_ext_mcp_shows(result: ext_mcp_pb2.McpRequestResult, verdict: CheckVerdict) -> None:
     if isinstance(verdict, Pass):
-        assert result.WhichOneof("result") == "pass"
+        if verdict.params is None:
+            assert result.WhichOneof("result") == "pass"
+        else:  # agentgateway forwards these bytes in place of the params it received
+            assert result.WhichOneof("result") == "mutated"
+            assert result.mutated == verdict.params
         if verdict.attested is None:  # no tool sees a principal header a client sent
             assert list(result.header_mutation.remove) == [ROUTE.principal_header]
             assert list(result.header_mutation.set) == []

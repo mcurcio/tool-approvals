@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Final, Protocol, assert_never
 
 from tool_approvals.gate.core.ports import GateRequests, GatewayContext, NoApproval, Policy, PolicyInput, Require
-from tool_approvals.kernel.calls import CallRejected, ParsedCall, parse_call
+from tool_approvals.kernel.calls import CallRejected, ParsedCall, RejectReason, parse_call
 from tool_approvals.kernel.names import Principal, RequirementName, ServerName, Ticket, is_principal
 from tool_approvals.kernel.requests import (
     CallRef,
@@ -32,9 +32,13 @@ class Pass:
     adapter forwards to the wait server in its principal header on every message of that route (a checked
     tools/call and every message passed unchecked alike), replacing any copy the client sent, so the wait server
     knows who sends each one and binds every wait to its opener; None on every other route, where the adapter
-    removes that header so no tool sees one a client sent."""
+    removes that header so no tool sees one a client sent. `params`: the params to forward in place of the received
+    ones (a call whose Tasks declaration was cut out, `kernel.calls.ParsedCall.forward_params`), only ever given
+    to a gateway that can replace params; an adapter that cannot forward them refuses the call (Unavailable)."""
 
     attested: Principal | None = None
+    params: bytes | None = None  # forward these in place of the received params; None: as received.
+    # Never set together with `attested` (the wait route is never cut).
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,25 +88,28 @@ class CheckCore:
     async def check(self, context: GatewayContext, params: bytes) -> CheckVerdict:
         """The wait route first, the one rule every adapter applies: a call the gateway routed to `wait_server`,
         with a principal, is Pass(attested=principal) at once: no parse, no policy, no Approvals (the wait server
-        reads its own calls). Any other call: parse_call refusing → Rejected; policy NoApproval → Pass; policy
-        naming a requirement outside `known`, or raising → Unavailable; else claim (Claimed → Pass), then request
-        (Ticketed → Pending). Approvals answering UnknownRequirement (configuration drift), RequestsUnavailable, or
-        the limit passing → Unavailable. The whole check runs within `budget`, or within the gateway's deadline
-        less REPLY_RESERVE when that is sooner; no time left at all → Unavailable without asking policy or
-        Approvals."""
+        reads its own calls). Any other call: parse_call refusing → Rejected. A call declaring Tasks (its
+        `forward_params` set) through a gateway that cannot replace params (`replaces_params` false) → Rejected
+        (TASK_REQUESTED), before policy; through one that can, it is decided as if the declaration were absent:
+        Approvals gets the cut params, and every Pass names them (`Pass.params`). Then policy NoApproval → Pass;
+        policy naming a requirement outside `known`, or raising → Unavailable; else claim (Claimed → Pass), then
+        request (Ticketed → Pending). Approvals answering UnknownRequirement (configuration drift),
+        RequestsUnavailable, or the limit passing → Unavailable. The whole check runs within `budget`, or within
+        the gateway's deadline less REPLY_RESERVE when that is sooner; no time left at all → Unavailable without
+        asking policy or Approvals."""
         if not is_principal(context.principal):
             context = replace(context, principal=Principal(""))  # no principal, which parse_call rejects
         if self._on_wait_route(context.principal, context.server):
             return Pass(attested=context.principal)
-        parsed = parse_call(context.principal, context.server, params)
-        if isinstance(parsed, CallRejected):
-            return Rejected(parsed.reason)
+        parsed = _considered(context, params)
+        if isinstance(parsed, Rejected):
+            return parsed
         limit = self._limit(context.deadline)
         if limit <= timedelta(0):
             _log.warning("check refused: the gateway's deadline leaves no time")
             return Unavailable()
         try:
-            outcome = await self._timeouts.run(limit, lambda: self._decide(context, params, parsed))
+            outcome = await self._timeouts.run(limit, lambda: self._decide(context, parsed, params))
         except Exception:
             # Fail closed: a policy that raised, Approvals unreachable (RequestsUnavailable), or any other fault.
             _log.warning("check refused: the gate could not decide", exc_info=True)
@@ -127,26 +134,30 @@ class CheckCore:
         """check_budget, or the gateway's deadline less REPLY_RESERVE when that is sooner."""
         return self._budget if deadline is None else min(self._budget, deadline - REPLY_RESERVE)
 
-    async def _decide(self, context: GatewayContext, params: bytes, parsed: ParsedCall) -> CheckVerdict:
+    async def _decide(self, context: GatewayContext, parsed: ParsedCall, received: bytes) -> CheckVerdict:
+        forwarded = parsed.forward_params  # None: the received params go on as they are
         verdict = await self._policy.decide(
             PolicyInput(context.principal, context.server, parsed.identity.tool, parsed.arguments, context.attributes)
         )
         match verdict:
             case NoApproval():
-                return Pass()
+                return Pass(params=forwarded)
             case Require(requirement) if requirement in self._known:
-                return await self._claim_or_request(CallRef(context.principal, context.server, params), requirement)
+                ref = CallRef(context.principal, context.server, received if forwarded is None else forwarded)
+                return await self._claim_or_request(ref, requirement, forwarded)
             case Require(requirement):
                 _log.warning("check refused: the policy named the unknown requirement %r", requirement)
                 return Unavailable()
             case _:
                 assert_never(verdict)
 
-    async def _claim_or_request(self, ref: CallRef, requirement: RequirementName) -> CheckVerdict:
+    async def _claim_or_request(
+        self, ref: CallRef, requirement: RequirementName, forwarded: bytes | None
+    ) -> CheckVerdict:
         claimed = await self._requests.claim(ref, requirement)
         match claimed:
             case Claimed():
-                return Pass()
+                return Pass(params=forwarded)
             case Refused() | Rejected():
                 return claimed
             case UnknownRequirement():
@@ -165,6 +176,17 @@ class CheckCore:
                 return _drift(requirement)
             case _:
                 assert_never(requested)
+
+
+def _considered(context: GatewayContext, params: bytes) -> ParsedCall | Rejected:
+    """The parsed call, or why it is not considered: parse_call refusing it, or a Tasks declaration this gateway
+    cannot cut out of what it forwards (the server would see it)."""
+    parsed = parse_call(context.principal, context.server, params)
+    if isinstance(parsed, CallRejected):
+        return Rejected(parsed.reason)
+    if parsed.forward_params is not None and not context.replaces_params:
+        return Rejected(RejectReason.TASK_REQUESTED)
+    return parsed
 
 
 def _drift(requirement: RequirementName) -> Unavailable:

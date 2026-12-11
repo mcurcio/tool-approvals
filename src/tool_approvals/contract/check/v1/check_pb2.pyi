@@ -47,12 +47,17 @@ class CheckRequest(_message.Message):
     SERVER_FIELD_NUMBER: _builtins.int
     PARAMS_FIELD_NUMBER: _builtins.int
     GATEWAY_ATTRIBUTES_FIELD_NUMBER: _builtins.int
+    REPLACES_PARAMS_FIELD_NUMBER: _builtins.int
     principal: _builtins.str
     """The gateway's authentication of the agent, never the call body."""
     server: _builtins.str
     """The gateway's route, never the call body."""
     params: _builtins.bytes
-    """The exact JSON-RPC params bytes the gateway will forward."""
+    """The exact JSON-RPC params bytes of the call; the gateway forwards them unchanged, except on
+    pass_with_params, where it forwards forward_params in their place.
+    """
+    replaces_params: _builtins.bool
+    """The caller can forward params other than the ones it sent (pass_with_params). Default false."""
     @_builtins.property
     def gateway_attributes(self) -> _containers.ScalarMap[_builtins.str, _builtins.str]:
         """Opaque, from the gateway's own metadata (policy input)."""
@@ -64,10 +69,11 @@ class CheckRequest(_message.Message):
         server: _builtins.str = ...,
         params: _builtins.bytes = ...,
         gateway_attributes: _abc.Mapping[_builtins.str, _builtins.str] | None = ...,
+        replaces_params: _builtins.bool = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["gateway_attributes", b"gateway_attributes", "params", b"params", "principal", b"principal", "server", b"server"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["gateway_attributes", b"gateway_attributes", "params", b"params", "principal", b"principal", "replaces_params", b"replaces_params", "server", b"server"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -83,9 +89,10 @@ class CheckResponse(_message.Message):
     REJECTED_FIELD_NUMBER: _builtins.int
     UNAVAILABLE_FIELD_NUMBER: _builtins.int
     QUEUE_FULL_FIELD_NUMBER: _builtins.int
+    PASS_WITH_PARAMS_FIELD_NUMBER: _builtins.int
     AGENT_TEXT_FIELD_NUMBER: _builtins.int
     agent_text: _builtins.str
-    """What the agent is told; empty only for pass."""
+    """What the agent is told; empty for pass and pass_with_params."""
     @_builtins.property
     def pending(self) -> Global___Pending: ...
     @_builtins.property
@@ -95,7 +102,9 @@ class CheckResponse(_message.Message):
     @_builtins.property
     def unavailable(self) -> Global___Unavailable: ...
     @_builtins.property
-    def queue_full(self) -> Global___QueueFull:
+    def queue_full(self) -> Global___QueueFull: ...
+    @_builtins.property
+    def pass_with_params(self) -> Global___PassWithParams:
         """8 is the executor's verdict (the gated call returned as a Task), unused until then."""
 
     def __init__(
@@ -106,13 +115,14 @@ class CheckResponse(_message.Message):
         rejected: _calls_pb2.Rejected | None = ...,
         unavailable: Global___Unavailable | None = ...,
         queue_full: Global___QueueFull | None = ...,
+        pass_with_params: Global___PassWithParams | None = ...,
         agent_text: _builtins.str = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["pass", b"pass", "pending", b"pending", "queue_full", b"queue_full", "refused", b"refused", "rejected", b"rejected", "unavailable", b"unavailable", "verdict", b"verdict"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["pass", b"pass", "pass_with_params", b"pass_with_params", "pending", b"pending", "queue_full", b"queue_full", "refused", b"refused", "rejected", b"rejected", "unavailable", b"unavailable", "verdict", b"verdict"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["agent_text", b"agent_text", "pass", b"pass", "pending", b"pending", "queue_full", b"queue_full", "refused", b"refused", "rejected", b"rejected", "unavailable", b"unavailable", "verdict", b"verdict"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["agent_text", b"agent_text", "pass", b"pass", "pass_with_params", b"pass_with_params", "pending", b"pending", "queue_full", b"queue_full", "refused", b"refused", "rejected", b"rejected", "unavailable", b"unavailable", "verdict", b"verdict"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
-    _WhichOneofReturnType_verdict: _TypeAlias = _typing.Literal["pass", "pending", "refused", "rejected", "unavailable", "queue_full"]  # noqa: Y015
+    _WhichOneofReturnType_verdict: _TypeAlias = _typing.Literal["pass", "pending", "refused", "rejected", "unavailable", "queue_full", "pass_with_params"]  # noqa: Y015
     _WhichOneofArgType_verdict: _TypeAlias = _typing.Literal["verdict", b"verdict"]  # noqa: Y015
     def WhichOneof(self, oneof_group: _WhichOneofArgType_verdict) -> _WhichOneofReturnType_verdict | None: ...
 
@@ -132,6 +142,27 @@ class Pass(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___Pass: _TypeAlias = Pass  # noqa: Y015
+
+@_typing.final
+class PassWithParams(_message.Message):
+    """Forward the call with forward_params replacing the params span; only when the request set replaces_params."""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    FORWARD_PARAMS_FIELD_NUMBER: _builtins.int
+    forward_params: _builtins.bytes
+    def __init__(
+        self,
+        *,
+        forward_params: _builtins.bytes = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["forward_params", b"forward_params"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___PassWithParams: _TypeAlias = PassWithParams  # noqa: Y015
 
 @_typing.final
 class Unavailable(_message.Message):

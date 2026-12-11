@@ -95,7 +95,9 @@ answer counts.
 - **One yes per exact call.** A yes is spent once; the next identical call needs a new Approval.
 - **No withdrawal.** An answer is final.
 - **Agent words** (a reason and a work reference) are quoted to the approver, never interpreted.
-- **Refused before an Approval exists:** a call that declares Tasks, carries any top-level key besides `name`,
+- **Refused before an Approval exists:** a call that asks to run as a task (a `task` member) or declares Tasks
+  where its gateway cannot cut the declaration out ([the Tasks rule](core-tasks-exemptions.md#2-rule-1-the-tasks-rule)),
+  carries any top-level key besides `name`,
   `arguments` and `_meta`, carries a duplicate key, is otherwise malformed, or is too large (the full list is in
   [the Check API reference](../reference/check-api.md#what-one-approval-covers)).
 - **Approval requirement** replaces a fixed "human" kind: groups, allowed surfaces, minimum assurance, sign-in age,
@@ -258,7 +260,8 @@ caller of `claim` (the only way a yes is spent), the Check API gains one verdict
 and its task record joins the wait records.
 
 **Tasks behind a gateway.** A Task is an answer, and a hook cannot answer (E1), so only the wait returns one.
-Gated calls that declare Tasks stay refused behind gateways, because the follow-ups would skip the gate (E3).
+A gated call's Tasks declaration is cut out before it reaches the server, so no task and no follow-up stands behind it
+(E3); a gateway that cannot replace params refuses a declaring call ([the capability table](core-tasks-exemptions.md#capability-not-a-rule)).
 
 ## Deploying it
 
@@ -302,8 +305,9 @@ The floor guards strength, not isolation: keeping Approvals unreachable from age
 ## Costs, deferrals and limits
 
 - **Costs:** three bespoke contracts (Check API, Answers API, ApprovalRequests); a policy hop inside the gateway's
-  time budget; an integrated surface is only as trustworthy as its wiring (capped per surface); gated calls that
-  declare Tasks stay refused behind gateways; the floor guards strength, not deployment isolation.
+  time budget; an integrated surface is only as trustworthy as its wiring (capped per surface); a gateway that
+  cannot replace params refuses calls that declare Tasks ([the capability table](core-tasks-exemptions.md#capability-not-a-rule)); the floor guards
+  strength, not deployment isolation.
 - **Deferred:** automated review as a member of a requirement; OIDC CIBA; the executor (call as Task) at its seam.
 - **Not planned:** more than one approver per Approval; holding the gated call open; a gateway-less proxy.
 

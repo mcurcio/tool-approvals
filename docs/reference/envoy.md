@@ -161,7 +161,10 @@ The rule is the gate's, not Envoy's, and is not configured: behind agentgateway,
 `tools/call` alone, every other method passes too, a lookalike of `tools/call` included: agentgateway forwards
 whatever it does not itself read as `tools/call` without asking the gate, so only a server that matches method
 names exactly is safe behind it. `tasks/*` needs no check of its own: the gate refuses every
-`tools/call` that asks to run as a task (`task-requested`), so no task follows a call it let through, and a Wait
+`tools/call` that asks to run as a task (`task-requested`), and behind Envoy every `tools/call` that declares Tasks
+too, since ext_authz cannot change the body to cut the declaration out
+([the capability table](../design/core-tasks-exemptions.md#capability-not-a-rule)); so no task follows a call it let
+through, and a Wait
 Task is read only by the principal that opened it, at the wait server ([MCP Tasks](wait.md#mcp-tasks)), from the
 principal header the gate sets on every message of the wait route. A refusal answers the request's
 own `id` when the gate could read one, and `null` when it could read no message. A refused notification (a

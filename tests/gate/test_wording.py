@@ -58,3 +58,12 @@ def test_each_rejection_reason_reads_differently() -> None:
 
 def test_queue_full_points_at_the_wait_tool() -> None:
     assert _quoted_strings(agent_text(QueueFull(), TOOL)) == [TOOL]
+
+
+def test_a_task_rejection_names_both_causes_and_the_way_out() -> None:
+    text = agent_text(Rejected(RejectReason.TASK_REQUESTED), TOOL)
+    assert text == (
+        "The gate will not consider this call: it asks to run as a task, or declares the Tasks extension where this "
+        "gateway cannot remove the declaration. Make the call again without a `task` member and without declaring "
+        "the Tasks extension."
+    )

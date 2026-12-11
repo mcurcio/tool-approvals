@@ -37,6 +37,7 @@ def _refused(response: check_pb2.CheckResponse) -> Refused:
 
 _READERS: Final[dict[str, Callable[[check_pb2.CheckResponse], CheckVerdict | UnknownKind]]] = {
     "pass": lambda _: Pass(),
+    "pass_with_params": lambda response: Pass(params=response.pass_with_params.forward_params),
     "pending": lambda response: Pending(Ticket(response.pending.ticket)),
     "refused": _refused,
     "rejected": _rejected,

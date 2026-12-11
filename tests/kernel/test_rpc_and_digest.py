@@ -220,10 +220,15 @@ def test_declares_tasks_reads_the_client_capabilities_extension(meta: object, de
     assert declares_tasks(meta) is declares
 
 
-def test_parse_call_refuses_what_declares_tasks_declares_and_a_meta_that_is_no_object() -> None:
-    meta: dict[str, object] = {CLIENT_CAPABILITIES_META_KEY: {"extensions": {TASKS_EXTENSION: {}}}}
-    params = json.dumps({"name": "t", "_meta": meta}).encode()
-    assert parse_call(PRINCIPAL, SERVER, params) == CallRejected(RejectReason.TASK_REQUESTED)
+def test_parse_call_cuts_what_declares_tasks_declares_and_refuses_a_meta_that_is_no_object() -> None:
+    declarations: list[object] = [{TASKS_EXTENSION: {}}, [TASKS_EXTENSION]]
+    for extensions in declarations:
+        meta: dict[str, object] = {CLIENT_CAPABILITIES_META_KEY: {"extensions": extensions}}
+        assert declares_tasks(meta)
+        parsed = parse_call(PRINCIPAL, SERVER, json.dumps({"name": "t", "_meta": meta}).encode())
+        assert isinstance(parsed, ParsedCall), parsed
+        assert parsed.forward_params is not None
+        assert not declares_tasks(json.loads(parsed.forward_params)["_meta"])
     assert parse_call(PRINCIPAL, SERVER, b'{"name":"t","_meta":[]}') == CallRejected(RejectReason.MALFORMED)
 
 

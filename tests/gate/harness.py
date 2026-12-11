@@ -172,9 +172,15 @@ async def _ready(gate: Gate, serving: asyncio.Task[int]) -> None:
 # ---- one client per mapping ----
 
 
-def check_request(params: bytes, attributes: Mapping[str, str] | None = None) -> check_pb2.CheckRequest:
+def check_request(
+    params: bytes, attributes: Mapping[str, str] | None = None, *, replaces_params: bool = False
+) -> check_pb2.CheckRequest:
     return check_pb2.CheckRequest(
-        principal=PRINCIPAL, server=SERVER, params=params, gateway_attributes=dict(attributes or {})
+        principal=PRINCIPAL,
+        server=SERVER,
+        params=params,
+        gateway_attributes=dict(attributes or {}),
+        replaces_params=replaces_params,
     )
 
 

@@ -37,7 +37,7 @@ async def test_check_api(tmp_path: Path) -> None:
             await cases.case_2_refused_approved_repeat_runs_once_third_asks_again(st, gateway)
             await cases.case_3_the_tool_receives_the_approved_bytes(st, gateway)
             await cases.case_4_the_approvals_server_is_the_routes(st, gateway)
-            await cases.case_6_a_tasks_declaring_call_is_rejected(st, gateway)
+            await cases.case_6_a_tasks_declaration_is_cut_or_refused(st, gateway)
             await cases.case_7_the_hook_runs_over_tls_with_the_bearer(st, gateway)
             await cases.case_10_no_principal_is_refused(st, gateway)
             await cases.case_12_gateway_attributes_reach_policy(st, gateway)

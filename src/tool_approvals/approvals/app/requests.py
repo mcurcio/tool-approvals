@@ -6,7 +6,7 @@ from tool_approvals.approvals.app.attempts import attempt
 from tool_approvals.approvals.app.ports import UnitOfWork, UnitOfWorkFactory
 from tool_approvals.approvals.app.rules import Rules
 from tool_approvals.approvals.domain.approval import DEADLINE_ACTOR, Actor, ActorKind, Approval, State
-from tool_approvals.kernel.calls import CallIdentity, CallRejected, parse_call
+from tool_approvals.kernel.calls import CallIdentity, CallRejected, RejectReason, parse_call
 from tool_approvals.kernel.names import CallerName, Fingerprint, RequirementName, Ticket
 from tool_approvals.kernel.requests import (
     CallRef,
@@ -83,13 +83,17 @@ class RequestService:
     def _known(
         self, call: CallRef, requirement: RequirementName
     ) -> tuple[CallIdentity, Requirement] | Rejected | UnknownRequirement:
-        """The call's identity and the requirement as configured now, or why neither is considered."""
+        """The call's identity and the requirement as configured now, or why neither is considered: params
+        `parse_call` refuses, or params that still declare Tasks (TASK_REQUESTED)."""
         current = self._rules.requirements.get(requirement)
         if current is None:
             return UnknownRequirement()
         parsed = parse_call(call.principal, call.server, call.params)
         if isinstance(parsed, CallRejected):
             return Rejected(parsed.reason)
+        if parsed.forward_params is not None:
+            # Params still declaring Tasks: the gate sends only cut ones, so this guards every other caller.
+            return Rejected(RejectReason.TASK_REQUESTED)
         return parsed.identity, current
 
     async def _blocking(self, unit: UnitOfWork, fingerprint: Fingerprint) -> Approval | None:

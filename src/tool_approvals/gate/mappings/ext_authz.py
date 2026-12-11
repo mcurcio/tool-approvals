@@ -1,7 +1,9 @@
 """Envoy's ext_authz gRPC service (`envoy.service.auth.v3.Authorization`), with the request body, on an MCP
 route. Envoy sees every HTTP request on the route, so `classify` reads the HTTP facts and hands the body to the
 gate's one message rule (`gate.core.messages`); the servicer only translates Envoy's AttributeContext into
-HttpFacts and the classification (or the checker's verdict) into a CheckResponse."""
+HttpFacts and the classification (or the checker's verdict) into a CheckResponse. ext_authz can change headers,
+never the body, so this mapping cannot replace params: what that means for a call declaring Tasks is
+docs/design/core-tasks-exemptions.md §Capability, not a rule."""
 
 import json
 from collections.abc import Mapping
@@ -83,10 +85,12 @@ class ExtAuthzServicer(external_auth_pb2_grpc.AuthorizationServicer):  # type: i
     """Behind GrpcAuth. Translates Envoy's AttributeContext into HttpFacts and `classify`'s answer into a
     CheckResponse. The principal at `principal_path` in the dynamic metadata must be a non-empty string, else
     denied (unavailable). A ToCheck goes to the checker with only the attributes `view.attributes` maps (each from
-    the dynamic metadata or a context_extensions key) and the RPC's deadline; a PassOn takes the checker's
-    `unchecked` pass. An OK on the wait route (`Pass.attested`, on every message there: tools/call, tasks/get and
-    the rest) sets `principal_header` to the attested principal, overwriting any copy the client sent; any other OK
-    removes `principal_header` (headers_to_remove), so no tool sees one a client sent. A denial is
+    the dynamic metadata or a context_extensions key) and the RPC's deadline, told that Envoy cannot replace params;
+    a PassOn takes the checker's `unchecked` pass. A pass naming params to forward (`Pass.params`), which the core
+    never sends here, is denied as unavailable: forwarding the received body instead would fail open. An OK on the
+    wait route (`Pass.attested`, on every message there: tools/call, tasks/get and the rest) sets `principal_header`
+    to the attested principal, overwriting any copy the client sent; any other OK removes `principal_header`
+    (headers_to_remove), so no tool sees one a client sent. A denial is
     HTTP 200 application/json {"jsonrpc": "2.0", "id": <id bytes>, "error": {"code", "message": agent_text,
     "data": {"verdict", "ticket"?}}}, code from mappings.errors; a refused notification (a message with a method
     and no id, whatever refused it: a checked tools/call or the core's message rule) is HTTP 400 with the same
@@ -122,8 +126,11 @@ class ExtAuthzServicer(external_auth_pb2_grpc.AuthorizationServicer):  # type: i
                     ServerName(server),
                     self._attributes(attributes),
                     inbound_deadline(context),
+                    replaces_params=False,  # ext_authz changes headers, never the body
                 )
                 checked = await self._checker.check(gateway, params)
+                if isinstance(checked, Pass) and checked.params is not None:
+                    checked = Unavailable()  # the body cannot be replaced: fail closed
                 if isinstance(checked, Pass):
                     return _allow(self._principal_header, checked.attested)
                 return self._deny(checked, id_json, notification=not id_json)  # a tools/call is a read message

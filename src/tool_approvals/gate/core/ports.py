@@ -29,6 +29,9 @@ class GatewayContext:
     # Check API caller sent), each a string; read-only. Policy matches these names, never a gateway's keys.
     attributes: Mapping[str, str]
     deadline: timedelta | None  # how long the gateway's hook still waits for the verdict; None: it sent none
+    # Whether the gateway can forward params other than the ones it received (`Pass.params`): a fact of each
+    # mapping (ext_mcp True, ext_authz False), the request's own field for the Check API; never operator config.
+    replaces_params: bool
 
 
 @dataclass(frozen=True, slots=True)

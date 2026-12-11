@@ -76,6 +76,20 @@ async def test_a_request_names_a_known_requirement_and_a_call_it_can_parse() -> 
     assert world.store.commits == 0
 
 
+async def test_params_that_still_declare_tasks_are_refused_by_request_and_claim() -> None:
+    """The gate sends Approvals only cut params; Approvals refuses declaring ones itself, for every caller."""
+    world = World()
+    declaring = CallRef(
+        AGENT,
+        SERVER,
+        b'{"name":"delete","_meta":{"io.modelcontextprotocol/clientCapabilities":'
+        b'{"extensions":["io.modelcontextprotocol/tasks"]}}}',
+    )
+    assert await world.requests.request(declaring, HUMAN.name, HOOK) == Rejected(RejectReason.TASK_REQUESTED)
+    assert await world.requests.claim(declaring, HUMAN.name, HOOK) == Rejected(RejectReason.TASK_REQUESTED)
+    assert world.store.commits == 0
+
+
 async def test_past_the_principals_cap_the_queue_is_full() -> None:
     world = World(rules=replace(RULES, max_waiting=2))
     for path in ("/a", "/b"):

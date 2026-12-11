@@ -9,12 +9,16 @@ from tool_approvals.kernel.wording import comment_sentence, quoted
 
 _REJECTED: Final = {
     RejectReason.MALFORMED: "its parameters are malformed or not a single tools/call the gate can read",
-    RejectReason.TASK_REQUESTED: "it asks to run as a task, which a call needing approval cannot do",
+    RejectReason.TASK_REQUESTED: (
+        "it asks to run as a task, or declares the Tasks extension where this gateway cannot remove the declaration"
+    ),
     RejectReason.TOO_LARGE: f"its parameters are over {MAX_PARAMS_BYTES} bytes",
 }
 _REJECTED_NEXT: Final = {
     RejectReason.MALFORMED: "Calling again unchanged is refused the same way.",
-    RejectReason.TASK_REQUESTED: "Make the call again without asking for a task.",
+    RejectReason.TASK_REQUESTED: (
+        "Make the call again without a `task` member and without declaring the Tasks extension."
+    ),
     RejectReason.TOO_LARGE: "Calling again unchanged is refused the same way.",
 }
 

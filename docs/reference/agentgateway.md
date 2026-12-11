@@ -221,7 +221,10 @@ sees a method agentgateway does not itself read as `tools/call`, so it cannot re
 (`Tools/call`, `tools/call `, `tools∕call`), as it does behind Envoy. Such a call reaches the server unchecked; it
 runs only on a server that normalises method names. Because `tasks/*` follow-ups
 are not checked, a gated call that asks to run as a task would escape the approved call: the gate rejects it
-(`task-requested`). The wait tool itself is offered as a task to clients that declare Tasks
+(`task-requested`). A call that only declares Tasks is passed with the declaration cut out: the guardrail answers
+`mutated` with the cut params (and the same principal-header mutation), so the server never sees the declaration
+([the Tasks rule](wait.md#mcp-tasks)). agentgateway runs no other RBAC on a mutated request, one more reason the
+guardrail stays the last processor. The wait tool itself is offered as a task to clients that declare Tasks
 ([the wait tool](wait.md#mcp-tasks)).
 
 **Known limit: Wait Tasks through agentgateway v1.7.0 with the MCP Python SDK.** On protocol `2026-07-28`

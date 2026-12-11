@@ -1,12 +1,16 @@
-"""kernel.calls: the exact `arguments` bytes, the key allow-list, every refusal, the Tasks refusal."""
+"""kernel.calls: the exact `arguments` bytes, the key allow-list, every refusal, and the Tasks rule (a `task` member
+refused, a declaration cut out of the forwarded params, its postcondition)."""
 
 import hashlib
 import json
+from collections.abc import Callable, Sequence
+from typing import Any
 
 import pytest
 from hypothesis import assume, given
 from hypothesis import strategies as st
 
+from tool_approvals.kernel import calls
 from tool_approvals.kernel.calls import (
     ALLOWED_PARAMS_KEYS,
     CLIENT_CAPABILITIES_META_KEY,
@@ -17,8 +21,10 @@ from tool_approvals.kernel.calls import (
     CallRejected,
     ParsedCall,
     RejectReason,
+    declares_tasks,
     parse_call,
 )
+from tool_approvals.kernel.folding import key_fold
 from tool_approvals.kernel.names import Principal, ServerName, ToolName, is_ticket
 
 PRINCIPAL = Principal("agent-1")
@@ -145,26 +151,101 @@ def test_an_unknown_top_level_key_is_malformed(members: list[tuple[str, object]]
     assert _rejected(params) is RejectReason.MALFORMED
 
 
-@given(
-    members=params_members(),
-    other_extensions=st.dictionaries(st.text(), json_values, max_size=3),
-    as_list=st.booleans(),
-    other_meta=metas,
-    ensure_ascii=st.booleans(),
+# ---- The Tasks rule: a `task` member is refused; a declaration is cut out of the forwarded params ----
+
+_CAPS = CLIENT_CAPABILITIES_META_KEY
+_ID = TASKS_EXTENSION
+
+
+def _with_extensions(extensions: str) -> bytes:
+    """Params with `extensions` (its exact text) declared, among odd whitespace, non-ASCII arguments and other
+    `_meta` members, so a cut that moved any other byte would show."""
+    return (
+        '{ "name" : "a",\n "arguments" : {"s": "é€", "n": 1.50},  "_meta" : {"progressToken": 7, '
+        f'"{_CAPS}" : {{"other": true, "extensions" : {extensions}}}, "z": [1]}} }}'
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    ("extensions", "cut"),
+    [
+        pytest.param('{ "io.modelcontextprotocol/tasks" : {} }', "{  }", id="only member"),
+        pytest.param(
+            '{"io.modelcontextprotocol/tasks": {}, "a/b": 1, "c/d": {"x": [1]}}',
+            '{"a/b": 1, "c/d": {"x": [1]}}',
+            id="first member",
+        ),
+        pytest.param(
+            '{"a/b": 1,  "io.modelcontextprotocol/tasks": {"v": "}"}, "c/d": 2}', '{"a/b": 1,  "c/d": 2}', id="middle"
+        ),
+        pytest.param('{"a/b": 1,"io.modelcontextprotocol/tasks":{}}', '{"a/b": 1}', id="last member"),
+        pytest.param('{"io.modelcontextprotocol\\/t\\u0061sks": {}, "a/b": 1}', '{"a/b": 1}', id="escaped member key"),
+        pytest.param('["io.modelcontextprotocol/tasks"]', "[]", id="list once"),
+        pytest.param(
+            '["io.modelcontextprotocol/tasks", "a/b", "io.modelcontextprotocol/tasks"]', '["a/b"]', id="list twice"
+        ),
+        pytest.param('[ "a/b" , "io.modelcontextprotocol\\/tasks" ]', '[ "a/b" ]', id="list escaped"),
+        pytest.param('[1, "io.modelcontextprotocol/tasks", {"k": []}]', '[1, {"k": []}]', id="list of mixed values"),
+    ],
 )
-def test_meta_declaring_the_tasks_extension_is_refused(
-    members: list[tuple[str, object]],
-    other_extensions: dict[str, object],
-    as_list: bool,
-    other_meta: dict[str, object],
-    ensure_ascii: bool,
-) -> None:
-    extensions_map = {**other_extensions, TASKS_EXTENSION: {}}
-    extensions: object = list(extensions_map) if as_list else extensions_map
-    meta = {**other_meta, CLIENT_CAPABILITIES_META_KEY: {"extensions": extensions}}
-    params = _encode([*((k, v) for k, v in members if k != "_meta"), ("_meta", meta)], "", ensure_ascii)
-    assume(len(params) <= MAX_PARAMS_BYTES)
-    assert _rejected(params) is RejectReason.TASK_REQUESTED
+def test_a_tasks_declaration_is_cut_out_and_nothing_else_moves(extensions: str, cut: str) -> None:
+    params = _with_extensions(extensions)
+    parsed = _parsed(params)
+    assert parsed.forward_params == _with_extensions(cut)
+    again = _parsed(parsed.forward_params)
+    assert again.forward_params is None
+    assert (
+        again.identity
+        == parsed.identity
+        == _parsed(b'{"name":"a","arguments" : {"s": "\xc3\xa9\xe2\x82\xac", "n": 1.50}}').identity
+    )
+
+
+def test_a_declaration_under_an_escaped_meta_key_is_cut() -> None:
+    params = b'{"name": "a", "_m\\u0065ta": {"' + _CAPS.encode() + b'": {"extensions": ["' + _ID.encode() + b'"]}}}'
+    expected = b'{"name": "a", "_m\\u0065ta": {"' + _CAPS.encode() + b'": {"extensions": []}}}'
+    assert _parsed(params).forward_params == expected
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        pytest.param("{}", id="empty meta"),
+        pytest.param('{"progressToken": "p"}', id="no capabilities"),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": {{"io.example/other": {{}}}}}}}}', id="another extension"),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": "{_ID}"}}}}', id="extensions a string"),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": null}}}}', id="extensions null"),
+        pytest.param(f'{{"{_CAPS}": ["extensions", "{_ID}"]}}', id="capabilities a list"),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": {{"x": "{_ID}"}}}}}}', id="the id as a value"),
+        pytest.param(f'{{"{_ID}": {{}}, "extensions": ["{_ID}"]}}', id="the id off the declaration path"),
+    ],
+)
+def test_a_meta_declaring_nothing_is_forwarded_as_received(meta: str) -> None:
+    parsed = _parsed(f'{{"name": "a", "_meta": {meta}}}'.encode())
+    assert parsed.forward_params is None
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        pytest.param(f'{{"{_CAPS}": {{"extensions": {{}}, "Extensions": {{"{_ID}": {{}}}}}}}}', id="Extensions beside"),
+        pytest.param(f'{{"{_CAPS}": {{"Extensions": ["{_ID}"]}}}}', id="Extensions alone"),
+        pytest.param(f'{{"{_CAPS}": {{"ext\\u200bensions": ["{_ID}"]}}}}', id="extensions with a format character"),
+        pytest.param(f'{{"{_CAPS}": {{"\\uff45xtensions": ["{_ID}"]}}}}', id="fullwidth extensions"),
+        pytest.param('{"IO.modelcontextprotocol/clientCapabilities": {"extensions": []}}', id="capabilities case"),
+        pytest.param(
+            f'{{"{_CAPS}": {{}}, "io.modelcontextprotocol/clientcapabilities": {{}}}}', id="capabilities beside"
+        ),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol/Tasks": {{}}}}}}}}', id="id case"),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": ["io.modelcontextprotocol/Tasks"]}}}}', id="id case, list"),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": ["{_ID}", "{_ID.upper()}"]}}}}', id="exact and variant ids"),
+        pytest.param(
+            f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol/ta\\u00adsks": {{}}}}}}}}', id="id soft hyphen"
+        ),
+    ],
+)
+def test_a_fold_variant_on_the_declaration_path_is_malformed(meta: str) -> None:
+    assert _rejected(f'{{"name": "a", "_meta": {meta}}}'.encode()) is RejectReason.MALFORMED
 
 
 @pytest.mark.parametrize(
@@ -174,19 +255,12 @@ def test_meta_declaring_the_tasks_extension_is_refused(
         pytest.param(b'{"name": "a", "arguments": {}, "task": {}}', id="task member with arguments"),
         pytest.param(b'{"name": "a", "t\\u0061sk": {}}', id="escaped task member"),
         pytest.param(
-            b'{"name": "a", "_m\\u0065ta": {"io.modelcontextprotocol/clientCapabilities": '
-            b'{"extensions": {"io.modelcontextprotocol/tasks": {}}}}}',
-            id="escaped _meta key",
-        ),
-        pytest.param(
-            b'{"name": "a", "_meta": {"io.modelcontextprotocol\\/clientCapabilities": '
-            b'{"extensions": {"io.modelcontextprotocol\\/t\\u0061sks": {}}}}}',
-            id="escaped extension ids",
-        ),
-        pytest.param(
-            b'{"name": "a", "_meta": {"io.modelcontextprotocol/clientCapabilities": '
-            b'{"extensions": ["io\\u002emodelcontextprotocol\\u002ftasks"]}}}',
-            id="escaped extension id in a list",
+            b'{"name": "a", "task": {}, "_meta": {"'
+            + _CAPS.encode()
+            + b'": {"extensions": ["'
+            + _ID.encode()
+            + b'"]}}}',
+            id="task member beside a declaration",
         ),
     ],
 )
@@ -196,7 +270,96 @@ def test_a_task_request_however_written_is_refused(params: bytes) -> None:
 
 def test_other_client_capabilities_are_not_a_task_request() -> None:
     meta: object = {CLIENT_CAPABILITIES_META_KEY: {"extensions": {"io.modelcontextprotocol/other": {}}}}
-    assert _parsed(_encode([("name", "x"), ("_meta", meta)], "", True)).identity.tool == "x"
+    parsed = _parsed(_encode([("name", "x"), ("_meta", meta)], "", True))
+    assert parsed.identity.tool == "x"
+    assert parsed.forward_params is None
+
+
+_RIGHT_SPLICE = calls._splice
+_DECLARING = _with_extensions('{"a/b": 1, "io.modelcontextprotocol/tasks": {}}')
+
+
+# Wrong splices, each a different way to fail the postcondition. The seam is the kernel's private `_splice`.
+def _left_standing(text: str, items: Sequence[Any], cut: Sequence[bool]) -> str:
+    return text  # cuts nothing
+
+
+def _moved_outside_meta(text: str, items: Sequence[Any], cut: Sequence[bool]) -> str:
+    return _RIGHT_SPLICE(text, items, cut).replace('"name" : "a"', '"name": "a"')
+
+
+def _changed_the_arguments(text: str, items: Sequence[Any], cut: Sequence[bool]) -> str:
+    return _RIGHT_SPLICE(text, items, cut).replace('"n": 1.50', '"n": 1.5')
+
+
+def _broke_the_json(text: str, items: Sequence[Any], cut: Sequence[bool]) -> str:
+    return text[: items[0].start] + "{" + text[items[-1].end :]
+
+
+@pytest.mark.parametrize("splice", [_left_standing, _moved_outside_meta, _changed_the_arguments, _broke_the_json])
+def test_a_cut_that_fails_its_postcondition_is_refused(
+    splice: Callable[..., str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _parsed(_DECLARING).forward_params is not None
+    monkeypatch.setattr(calls, "_splice", splice)
+    assert _rejected(_DECLARING) is RejectReason.TASK_REQUESTED
+
+
+_OTHER_IDS = st.lists(
+    st.text(max_size=12).filter(lambda text: key_fold(text) != key_fold(TASKS_EXTENSION)), max_size=3, unique=True
+)
+
+
+@st.composite
+def declarations(draw: st.DrawFn) -> bytes:
+    """Params declaring Tasks in either form, among other ids, once or more (list form), escaped or not, placed
+    anywhere, with odd whitespace around every item."""
+    ws = draw(whitespace)
+    escape = draw(st.booleans())
+
+    def string(text: str) -> str:
+        encoded = json.dumps(text, ensure_ascii=escape)
+        return encoded.replace("/", "\\/") if escape else encoded
+
+    others = draw(_OTHER_IDS)
+    as_list = draw(st.booleans())
+    ids = draw(st.permutations([*others, *[TASKS_EXTENSION] * (draw(st.integers(1, 3)) if as_list else 1)]))
+    if as_list:
+        container = f"[{ws}{f'{ws},{ws}'.join(string(i) for i in ids)}{ws}]"
+    else:
+        members = (f"{string(i)}{ws}:{ws}{json.dumps(draw(json_values))}" for i in ids)
+        container = f"{{{ws}{f'{ws},{ws}'.join(members)}{ws}}}"
+    meta_members = [
+        f'"progressToken":{ws}1',
+        f"{string(CLIENT_CAPABILITIES_META_KEY)}:{{{ws}{string('extensions')}:{container}}}",
+    ]
+    meta = "{" + f",{ws}".join(draw(st.permutations(meta_members))) + "}"
+    top = [f'"name":{ws}"t"', f'"arguments":{ws}{json.dumps(draw(json_objects))}', f'"_meta":{ws}{meta}']
+    return ("{" + ws + f",{ws}".join(draw(st.permutations(top))) + ws + "}").encode()
+
+
+def _without_declarations(value: dict[str, object]) -> dict[str, object]:
+    meta = dict(value["_meta"])  # type: ignore[call-overload]
+    capabilities = dict(meta[CLIENT_CAPABILITIES_META_KEY])
+    extensions = capabilities["extensions"]
+    if isinstance(extensions, list):
+        capabilities["extensions"] = [item for item in extensions if item != TASKS_EXTENSION]
+    else:
+        capabilities["extensions"] = {k: v for k, v in extensions.items() if k != TASKS_EXTENSION}
+    return {**value, "_meta": {**meta, CLIENT_CAPABILITIES_META_KEY: capabilities}}
+
+
+@given(params=declarations())
+def test_every_cut_parses_with_the_same_identity_and_declares_nothing(params: bytes) -> None:
+    assume(len(params) <= MAX_PARAMS_BYTES)
+    parsed = _parsed(params)
+    assert parsed.forward_params is not None
+    again = _parsed(parsed.forward_params)
+    assert again.forward_params is None
+    assert again.identity == parsed.identity
+    forwarded = json.loads(parsed.forward_params)
+    assert not declares_tasks(forwarded["_meta"])
+    assert forwarded == _without_declarations(json.loads(params))
 
 
 @pytest.mark.parametrize(

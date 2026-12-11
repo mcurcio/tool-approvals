@@ -142,7 +142,7 @@ def _core(rules: RulesView, requests: _NoApprovals) -> CheckCore:
 async def test_an_absent_attribute_refuses_the_call_through_the_core() -> None:
     # GATED is files/delete_file: the rule's route matches and the gateway sent no tenant, so the gate fails closed.
     requests = _NoApprovals()
-    context = GatewayContext(PRINCIPAL, SERVER, MappingProxyType({"zone": "eu-1"}), None)
+    context = GatewayContext(PRINCIPAL, SERVER, MappingProxyType({"zone": "eu-1"}), None, replaces_params=False)
     assert await _core(TENANTED, requests).check(context, GATED) == Unavailable()
     assert requests.asked == []
 
@@ -150,5 +150,5 @@ async def test_an_absent_attribute_refuses_the_call_through_the_core() -> None:
 async def test_the_same_rule_with_a_tool_that_does_not_match_does_not_refuse_through_the_core() -> None:
     # FREE is files/read_file: the rule is never considered, so the missing tenant does not matter.
     requests = _NoApprovals()
-    context = GatewayContext(PRINCIPAL, SERVER, MappingProxyType({}), None)
+    context = GatewayContext(PRINCIPAL, SERVER, MappingProxyType({}), None, replaces_params=False)
     assert await _core(RulesView(TENANTED.rules, default=None), requests).check(context, FREE) == Pass()

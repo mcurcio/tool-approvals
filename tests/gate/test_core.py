@@ -12,7 +12,8 @@ import httpx
 import pytest
 from google.protobuf import json_format
 
-from tests.gate.cases import GATED
+from tests.gate.cases import CUT_FREE, CUT_GATED, DECLARING_FREE, DECLARING_GATED, GATED
+from tests.gate.expect import assert_denied, assert_ext_mcp_shows
 from tests.gate.harness import (
     AUTHZ_ATTRIBUTES,
     MCP_ATTRIBUTES,
@@ -39,8 +40,9 @@ from tool_approvals.config.views import (
     ListenerView,
     RegistryEntryView,
 )
-from tool_approvals.gate.core.check import REPLY_RESERVE, CheckCore, CheckVerdict, Pass, Unavailable
+from tool_approvals.gate.core.check import REPLY_RESERVE, CheckCore, CheckVerdict, Pass, Pending, Unavailable
 from tool_approvals.gate.core.ports import GatewayContext, NoApproval, PolicyInput, PolicyVerdict, Require
+from tool_approvals.gate.core.wording import agent_text
 from tool_approvals.gate.mappings.check_api import CheckServicer, check_json_app
 from tool_approvals.gate.mappings.ext_authz import ExtAuthzServicer
 from tool_approvals.gate.mappings.ext_mcp import ExtMcpServicer
@@ -51,6 +53,7 @@ from tool_approvals.kernel.requests import (
     CallRef,
     Claimed,
     ClaimResult,
+    NotApproved,
     Rejected,
     RequestResult,
     RequestsUnavailable,
@@ -78,18 +81,22 @@ class _Policy:
 
 
 class _Requests:
-    def __init__(self, raises: Exception | None = None) -> None:
+    def __init__(self, raises: Exception | None = None, claim: ClaimResult | None = None) -> None:
         self.asked: list[str] = []
+        self.calls: list[CallRef] = []
         self._raises = raises
+        self._claim = Claimed() if claim is None else claim
 
     async def claim(self, call: CallRef, requirement: RequirementName) -> ClaimResult:
         self.asked.append("claim")
+        self.calls.append(call)
         if self._raises is not None:
             raise self._raises
-        return Claimed()
+        return self._claim
 
     async def request(self, call: CallRef, requirement: RequirementName) -> RequestResult:
         self.asked.append("request")
+        self.calls.append(call)
         return Ticketed(Ticket("t"))
 
 
@@ -117,8 +124,10 @@ def _context(
     deadline: timedelta | None = None,
     server: ServerName = SERVER,
     principal: Principal = PRINCIPAL,
+    *,
+    replaces_params: bool = False,
 ) -> GatewayContext:
-    return GatewayContext(principal, server, MappingProxyType(dict(attributes or {})), deadline)
+    return GatewayContext(principal, server, MappingProxyType(dict(attributes or {})), deadline, replaces_params)
 
 
 async def test_the_policy_sees_the_parsed_call_and_the_attributes() -> None:
@@ -147,6 +156,45 @@ async def test_any_error_from_approvals_refuses(error: Exception) -> None:
     requests = _Requests(raises=error)
     assert await _core(_Policy(verdict=Require(REVIEWED)), requests).check(_context(), GATED) == Unavailable()
     assert requests.asked == ["claim"]
+
+
+# ---- the Tasks rule's gate half: a declaring call is decided as if it did not declare, or refused ----
+
+
+async def test_a_declaring_call_passes_with_the_cut_params_where_the_gateway_can_replace_them() -> None:
+    policy = _Policy()
+    verdict = await _core(policy).check(_context(replaces_params=True), DECLARING_FREE)
+    assert verdict == Pass(params=CUT_FREE)
+    assert len(policy.asked) == 1
+
+
+async def test_a_declaring_call_is_refused_before_policy_where_the_gateway_cannot_replace_params() -> None:
+    policy, requests = _Policy(raises=AssertionError("asked policy")), _Requests()
+    verdict = await _core(policy, requests).check(_context(replaces_params=False), DECLARING_GATED)
+    assert verdict == Rejected(RejectReason.TASK_REQUESTED)
+    assert requests.asked == []
+
+
+@pytest.mark.parametrize(
+    ("claim", "verdict"),
+    [(Claimed(), Pass(params=CUT_GATED)), (NotApproved(), Pending(Ticket("t")))],
+    ids=["a yes held", "no yes yet"],
+)
+async def test_approvals_gets_the_cut_params_of_a_declaring_gated_call(claim: ClaimResult, verdict: object) -> None:
+    requests = _Requests(claim=claim)
+    core = _core(_Policy(verdict=Require(REVIEWED)), requests)
+    assert await core.check(_context(replaces_params=True), DECLARING_GATED) == verdict
+    assert {call.params for call in requests.calls} == {CUT_GATED}
+
+
+async def test_a_call_declaring_nothing_passes_as_received() -> None:
+    assert await _core(_Policy()).check(_context(replaces_params=True), GATED) == Pass(params=None)
+
+
+@pytest.mark.parametrize("replaces_params", [True, False])
+async def test_the_wait_route_passes_a_declaring_call_unchanged(replaces_params: bool) -> None:
+    context = _context(server=ROUTE.server, replaces_params=replaces_params)
+    assert await _core(_Policy()).check(context, DECLARING_GATED) == Pass(attested=PRINCIPAL, params=None)
 
 
 # ---- the wait route: one rule for every adapter ----
@@ -303,6 +351,42 @@ async def test_each_adapter_hands_the_checker_only_the_mapped_attributes() -> No
     # jwt_authn payload. The ext_mcp principal_key and the ext_authz server_key are not attributes.
     contexts = await _through_each_grpc_adapter(None)
     assert [dict(context.attributes) for context in contexts] == [{"tenant": TENANT}] * 3
+
+
+async def test_each_adapter_says_whether_its_gateway_can_replace_params() -> None:
+    """ext_mcp can (agentgateway's `mutated`), ext_authz cannot (Envoy changes headers, never the body), and a
+    Check API caller says so in its request, default false."""
+    contexts = await _through_each_grpc_adapter(None)
+    assert [context.replaces_params for context in contexts] == [False, True, False]
+    checker = _Recording()
+    rpc: Any = _RpcContext(None)
+    await CheckServicer(checker, WAIT_TOOL).Check(check_request(GATED, replaces_params=True), rpc)
+    [(context, _)] = checker.seen
+    assert context.replaces_params
+
+
+class _Replacing(_Recording):
+    """A checker that passes every call with params to forward in place of the received ones."""
+
+    async def check(self, context: GatewayContext, params: bytes) -> CheckVerdict:
+        await super().check(context, params)
+        return Pass(params=CUT_GATED)
+
+
+async def test_a_pass_with_params_reaches_only_a_gateway_that_can_forward_them() -> None:
+    """The core never sends one where the gateway cannot replace params; if one came, the adapter refuses (fail
+    closed), never forwarding the received params."""
+    rpc: Any = _RpcContext(None)
+    servicer = CheckServicer(_Replacing(), WAIT_TOOL)
+    refused = await servicer.Check(check_request(DECLARING_GATED), rpc)
+    assert (refused.WhichOneof("verdict"), refused.agent_text) == ("unavailable", agent_text(Unavailable(), WAIT_TOOL))
+    replaced = await servicer.Check(check_request(DECLARING_GATED, replaces_params=True), rpc)
+    assert replaced.WhichOneof("verdict") == "pass_with_params"
+    assert (replaced.pass_with_params.forward_params, replaced.agent_text) == (CUT_GATED, "")
+    authz = ExtAuthzServicer(_Replacing(), _authz_view(), ROUTE.principal_header)
+    assert_denied(await authz.Check(authz_request(tools_call(DECLARING_GATED)), rpc), Unavailable(), b"7")
+    mcp = ExtMcpServicer(_Replacing(), _mcp_view(), ROUTE.principal_header)
+    assert_ext_mcp_shows(await mcp.CheckRequest(mcp_request(DECLARING_GATED), rpc), Pass(params=CUT_GATED))
 
 
 async def test_each_grpc_adapter_hands_the_checker_the_inbound_deadline() -> None:
