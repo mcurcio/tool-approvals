@@ -14,34 +14,27 @@ agentgateway sends its hook `tools/call` alone and forwards every other method i
 principal header on each; the Envoy adapter hands each body to `classify_message`; a Check API caller asks about the
 `tools/call` it would forward, forwards the rest itself, and sets the principal header on all of the wait route's.
 
-A method that is not `tools/call` but reads as it (`lookalike_tools_call`: another case under the key fold,
-whitespace, a fullwidth or other confusable slash) is refused, not passed: a server or gateway that normalises
-method names could run it as a call the gate never checked. This holds only where the gate sees the method:
-agentgateway forwards whatever it does not itself classify as `tools/call` without asking the gate, so behind it
-the gate cannot refuse a lookalike.
+A method that is not `tools/call` but reads as it (`lookalike_tools_call`, the lookalike fold: another case under
+the key fold, whitespace, a fullwidth or other confusable slash) is refused, not passed: a server or gateway that
+normalises method names could run it as a call the gate never checked. This holds only where the gate sees the
+method: agentgateway forwards whatever it does not itself classify as `tools/call` without asking the gate, so
+behind it the gate cannot refuse a lookalike.
 """
 
 from dataclasses import dataclass
 from typing import Final
 
 from tool_approvals.kernel.calls import TOOLS_CALL, CallRejected, RejectReason, RpcResponse, read_rpc_message
-from tool_approvals.kernel.folding import key_fold
+from tool_approvals.kernel.folding import lookalike_fold
 from tool_approvals.kernel.requests import Rejected
 
 NOTIFICATIONS_PREFIX: Final = "notifications/"  # the MCP notifications, which carry no id
 
-# Slashes NFKC leaves alone (it maps the fullwidth U+FF0F itself): fraction, division and big solidus, and the
-# box-drawing diagonal.
-_CONFUSABLE_SLASHES: Final = str.maketrans(dict.fromkeys("\u2044\u2215\u29f8\u2571", "/"))
-
 
 def lookalike_tools_call(method: str) -> bool:
-    """Whether `method` is not `tools/call` but reads as it under the key fold (`kernel.folding.key_fold`), with
-    whitespace removed and confusable slashes read as `/`."""
-    if method == TOOLS_CALL:
-        return False
-    kept = "".join(char for char in key_fold(method) if not char.isspace())
-    return kept.translate(_CONFUSABLE_SLASHES) == TOOLS_CALL
+    """Whether `method` is not `tools/call` but reads as it under the lookalike fold (`kernel.folding.lookalike_fold`:
+    the key fold, whitespace removed, confusable slashes read as `/`)."""
+    return method != TOOLS_CALL and lookalike_fold(method) == TOOLS_CALL
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,9 +10,10 @@ would escape the one approved call. A call that only declares the MCP Tasks exte
 `io.modelcontextprotocol/clientCapabilities` → `extensions` naming `io.modelcontextprotocol/tasks`: the client
 could follow a task) is read with every declaration cut out of the params it forwards (`ParsedCall.forward_params`),
 so the server never sees one and, under SEP-2663, can only answer that call plainly. The cut touches only `_meta`,
-outside the identity, so an approval holds whether or not the call declared. A key on that path, or an extension
-id, that reads as the real one under the key fold (`kernel.folding`) without being it is refused: a server that
-folds keys would read a declaration the cut never saw.
+outside the identity, so an approval holds whether or not the call declared. A key on that path that reads as the
+real one under the key fold, or an extension id that reads as the real one under the lookalike fold (the key fold,
+whitespace removed, confusable slashes read as `/`: `kernel.folding`), without being it is refused: a server that
+folds or trims names would read a declaration the cut never saw.
 
 Duplicate keys, at any depth and however escaped, are refused: two JSON readers could see two different calls. A
 NUL or a lone surrogate in a name, an argument key or an argument string is refused: Postgres text cannot store a
@@ -29,7 +30,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
-from tool_approvals.kernel.folding import key_fold
+from tool_approvals.kernel.folding import key_fold, lookalike_fold
 from tool_approvals.kernel.names import Digest, Fingerprint, Principal, RequirementName, ServerName, ToolName
 from tool_approvals.kernel.words import AgentWords
 
@@ -287,7 +288,8 @@ def _extensions(text: str, meta: _Range) -> _Range | None:
 
 def _names_tasks(item: _Item) -> bool:
     """Whether an item of the extensions object or array (a member's key, a string element) names TASKS_EXTENSION
-    exactly. One that equals it under the key fold without being it is _Malformed, as is one holding a NUL or a lone
+    exactly. One that equals it under the lookalike fold (`kernel.folding.lookalike_fold`: the key fold, whitespace
+    removed, confusable slashes read as `/`) without being it is _Malformed, as is one holding a NUL or a lone
     surrogate (see `_path_member`)."""
     name = item.value if item.key is None else item.key
     if not isinstance(name, str):
@@ -295,8 +297,8 @@ def _names_tasks(item: _Item) -> bool:
     _check_name(name)
     if name == TASKS_EXTENSION:
         return True
-    if key_fold(name) == key_fold(TASKS_EXTENSION):
-        raise _Malformed("a fold variant of the Tasks extension id")
+    if lookalike_fold(name) == TASKS_EXTENSION:
+        raise _Malformed("a lookalike of the Tasks extension id")
     return False
 
 
@@ -382,11 +384,11 @@ def parse_call(principal: Principal, server: ServerName, params: bytes) -> Parse
 
     Every member (object form) or element (list form) of `_meta` → `io.modelcontextprotocol/clientCapabilities`
     → `extensions` that names `io.modelcontextprotocol/tasks` exactly, after JSON unescaping, is cut out of
-    `forward_params` (`_splice`); None when there is none. A key on that path, or an extension id, that equals the
-    real one under the key fold without being identical is MALFORMED, as is a NUL or a lone surrogate in a key of
-    an object on that path or in an extension id. Postcondition: `forward_params` parses to
-    the same identity, declares nothing, and keeps every byte before and after the `_meta` value; otherwise the
-    call is TASK_REQUESTED.
+    `forward_params` (`_splice`); None when there is none. A key on that path that equals the real one under the key
+    fold, or an extension id that equals it under the lookalike fold, without being identical is MALFORMED, as is a
+    NUL or a lone surrogate in a key of an object on that path or in an extension id. Postcondition:
+    `forward_params` parses to the same identity, declares nothing, and keeps every byte before and after the
+    `_meta` value; otherwise the call is TASK_REQUESTED.
     """
     reading = _read_call(principal, server, params)
     if isinstance(reading, CallRejected):

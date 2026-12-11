@@ -100,13 +100,13 @@ _DEPLOY_ENTRIES: Final[tuple[dict[str, Any], ...]] = (
 DEPLOY_EXEMPTIONS: Final = tuple(exemption_view(Exemption.model_validate(entry)) for entry in _DEPLOY_ENTRIES)
 DEPLOY_WHITELISTS: Final = tuple(exemption.whitelist for exemption in DEPLOY_EXEMPTIONS)
 
-# read_* runs without a yes; ghost_* names a requirement nobody configured; deploy, by this principal on this server,
-# runs without a yes in the forms its whitelists name; everything else needs `reviewed`.
+# read_* runs without a yes; ghost_* names a requirement nobody configured; deploy on this server runs without a yes,
+# whoever calls it, in the forms its whitelists name; everything else needs `reviewed`.
 POLICY: Final = RulesView(
     rules=(
         rule("*", "*", "read_*", None),
         rule("*", "*", "ghost_*", GHOST),
-        rule(names(PRINCIPAL, "release-bot"), names(SERVER), names("deploy"), REVIEWED, exemptions=DEPLOY_EXEMPTIONS),
+        rule("*", names(SERVER), names("deploy"), REVIEWED, exemptions=DEPLOY_EXEMPTIONS),
     ),
     default=REVIEWED,
 )
@@ -215,11 +215,16 @@ async def _ready(gate: Gate, serving: asyncio.Task[int]) -> None:
 
 
 def check_request(
-    params: bytes, attributes: Mapping[str, str] | None = None, *, replaces_params: bool = False
+    params: bytes,
+    attributes: Mapping[str, str] | None = None,
+    *,
+    replaces_params: bool = False,
+    principal: str = PRINCIPAL,
+    server: str = SERVER,
 ) -> check_pb2.CheckRequest:
     return check_pb2.CheckRequest(
-        principal=PRINCIPAL,
-        server=SERVER,
+        principal=principal,
+        server=server,
         params=params,
         gateway_attributes=dict(attributes or {}),
         replaces_params=replaces_params,

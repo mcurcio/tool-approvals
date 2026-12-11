@@ -57,9 +57,8 @@ def _glob(pattern: str) -> NameMatcher:
     return NameMatcher(pattern, None, None)
 
 
-# The configuration reference's exempting rule: deploy on builds, by two principals, unasked in two forms.
+# The configuration reference's exempting rule: deploy on builds, by any principal, unasked in two forms.
 _EXEMPTING_RULE: Any = {
-    "principal": ["release-bot", "ci-runner"],
     "server": {"regex": "builds|builds-eu"},
     "tool": ["deploy"],
     "require": "reviewed",
@@ -80,7 +79,7 @@ def test_an_exempting_rule_reaches_the_gate_as_matchers_and_whitelists(tmp_path:
     document = _example()
     document["gate"]["policy"]["rules"] = [_EXEMPTING_RULE]
     (rule,) = gate_view(load(_write(tmp_path, document)), {"GATE_APPROVALS_BEARER": "b"}).policy.rules
-    assert rule.principal == NameMatcher(None, frozenset({"release-bot", "ci-runner"}), None)
+    assert rule.principal == _glob("*")  # an exempting rule names no principal: it applies to every agent
     assert rule.server.regex is not None
     assert rule.server.regex.source == "builds|builds-eu"
     assert [rule.server.matches(name) for name in ("builds", "builds-eu", "builds-e", "xbuilds")] == [

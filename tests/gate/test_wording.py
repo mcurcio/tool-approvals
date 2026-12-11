@@ -2,6 +2,7 @@
 
 import json
 import re
+from types import MappingProxyType
 
 import pytest
 
@@ -11,6 +12,7 @@ from tool_approvals.gate.core.wording import agent_text
 from tool_approvals.kernel.calls import RejectReason
 from tool_approvals.kernel.names import Ticket
 from tool_approvals.kernel.requests import QueueFull, Refused, Rejected
+from tool_approvals.kernel.whitelists import ArgumentSpec, Whitelist
 
 TOOL = "approvals-wait_approval_wait"
 
@@ -73,10 +75,20 @@ def test_a_task_rejection_names_both_causes_and_the_way_out() -> None:
 def test_pending_names_each_exempt_form_of_the_deciding_rule() -> None:
     text = agent_text(Pending(Ticket("t"), DEPLOY_WHITELISTS), TOOL)
     assert text == (
-        agent_text(Pending(Ticket("t")), TOOL) + " This tool runs without approval when called with only: `mode` one "
-        'of "dry-run", "plan"; optionally `target` matching `[a-z][a-z0-9-]{0,62}`; optionally `verbose` one of '
+        agent_text(Pending(Ticket("t")), TOOL) + ' This tool runs without approval when called with only: "mode" one '
+        'of "dry-run", "plan"; optionally "target" matching "[a-z][a-z0-9-]{0,62}"; optionally "verbose" one of '
         "true, false. This tool runs without approval when called with no arguments."
     )
+
+
+def test_an_exempt_form_quotes_each_name_and_pattern_so_nothing_inside_breaks_out() -> None:
+    # A backtick, a quote and a newline in a name or a pattern stay inside one JSON string literal each.
+    name, pattern = 'path`"', "a`b\nc|\\d+"
+    whitelist = Whitelist(MappingProxyType({name: ArgumentSpec((), pattern, optional=True)}))
+    text = agent_text(Pending(Ticket("t"), (whitelist,)), TOOL)
+    assert text.endswith(f" only: optionally {json.dumps(name)} matching {json.dumps(pattern)}.")
+    assert _quoted_strings(text)[-2:] == [name, pattern]
+    assert "\n" not in text
 
 
 def test_pending_without_exemptions_is_unchanged() -> None:

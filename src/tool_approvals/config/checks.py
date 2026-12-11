@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Final
 from tool_approvals.config import channel_checks
 from tool_approvals.config.patterns import PatternError, compile_pattern, refuse_match_anything
 from tool_approvals.config.sections import (
+    DEFAULT_PATTERN,
     GATEWAY_ADAPTERS,
     NO_APPROVAL,
     BearerCredential,
@@ -265,14 +266,20 @@ def _rule_attributes(cfg: "ConfigFile") -> Iterator[str]:
 
 
 # The keys an exempting rule must name as a list or a regex, never a glob.
-_EXEMPTING_KEYS: Final = ("principal", "server", "tool")
+_EXEMPTING_KEYS: Final = ("server", "tool")
+# Why an exempting rule names no principal: an exemption is a property of the tool and its arguments alone.
+_NO_PRINCIPAL: Final = (
+    "an exempting rule names no principal: it applies to every agent, and who may call the tool is the gateway's "
+    "authorization"
+)
 
 
 def _exemptions(cfg: "ConfigFile") -> Iterator[str]:
-    """Each rule with `no_approval_when` can take effect and says exactly whom and what it exempts: it requires
-    approval, its server is not the wait route (decided before policy), it names principal, server and tool as a
-    list or a regex that clears the match-anything floor, no earlier rule provably decides every call it names, and
-    its whitelists are distinct, each argument regex clearing the floor too."""
+    """Each rule with `no_approval_when` can take effect and says exactly what it exempts: it requires approval, its
+    server is not the wait route (decided before policy), it gives no `principal` in any form (it applies to every
+    agent), it names server and tool as a list or a regex that clears the match-anything floor, no earlier rule
+    provably decides every call it names, and its whitelists are distinct, each argument regex clearing the floor
+    too."""
     gate = cfg.gate
     if gate is None:
         return
@@ -285,6 +292,8 @@ def _exemptions(cfg: "ConfigFile") -> Iterator[str]:
             yield f"{where}.no_approval_when: an exemption needs a rule that requires approval"
         if cfg.wait_route is not None and name_matcher(rule.server).matches(cfg.wait_route.server):
             yield f"{where}.no_approval_when: the rule's server matches the wait route, which is decided before policy"
+        if "principal" in rule.model_fields_set:
+            yield f"{where}.principal: {_NO_PRINCIPAL}"
         for key in _EXEMPTING_KEYS:
             match getattr(rule, key):
                 case str():
@@ -303,23 +312,21 @@ def _floor(where: str, source: str) -> Iterator[str]:
 
 
 def _shadowed(where: str, earlier: tuple[Rule, ...], rule: Rule) -> Iterator[str]:
-    """When the rule names its principal, server and tool as lists, and every listed triple is matched by an
-    earlier rule with no attributes, first match wins there and the exemptions never apply. A regex, or an earlier
-    rule with attributes, is not judged."""
+    """When the rule names its server and tool as lists, and every listed pair is matched by an earlier rule with no
+    attributes whose principal is the glob `*` (written or left out), first match wins there for every agent and the
+    exemptions never apply. A regex, an earlier rule with attributes, or an earlier rule naming principals is not
+    judged."""
     lists = [getattr(rule, key) for key in _EXEMPTING_KEYS]
     if not all(isinstance(names, tuple) for names in lists):
         return
     deciders = [
-        (name_matcher(other.principal), name_matcher(other.server), name_matcher(other.tool), index)
+        (name_matcher(other.server), name_matcher(other.tool), index)
         for index, other in enumerate(earlier)
-        if not other.attributes
+        if not other.attributes and other.principal == DEFAULT_PATTERN
     ]
     deciding: set[int] = set()
-    for principal, server, tool in itertools.product(*lists):
-        first = next(
-            (index for p, s, t, index in deciders if p.matches(principal) and s.matches(server) and t.matches(tool)),
-            None,
-        )
+    for server, tool in itertools.product(*lists):
+        first = next((index for s, t, index in deciders if s.matches(server) and t.matches(tool)), None)
         if first is None:
             return
         deciding.add(first)

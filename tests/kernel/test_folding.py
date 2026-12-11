@@ -1,8 +1,9 @@
-"""kernel.folding: the key fold, NFKC, casefold, NFKC again, format characters removed."""
+"""kernel.folding: the key fold (NFKC, casefold, NFKC again, format characters removed) and the lookalike fold
+(the key fold, whitespace removed, confusable slashes read as `/`)."""
 
 import pytest
 
-from tool_approvals.kernel.folding import key_fold
+from tool_approvals.kernel.folding import key_fold, lookalike_fold
 
 
 @pytest.mark.parametrize(
@@ -29,3 +30,23 @@ def test_key_fold(text: str, folded: str) -> None:
 def test_the_fold_is_idempotent() -> None:
     for text in ("\u1e9b\u0323", "\u2160", "\ufb01", "\u0130"):  # characters whose fold needs the second NFKC
         assert key_fold(key_fold(text)) == key_fold(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "folded"),
+    [
+        pytest.param("tools/call", "tools/call", id="already folded"),
+        pytest.param("Tools/Call", "tools/call", id="case, as the key fold"),
+        pytest.param("ext\u200bensions", "extensions", id="format character, as the key fold"),
+        pytest.param(" tools / call\t", "tools/call", id="whitespace removed"),
+        pytest.param("tools\u3000/call", "tools/call", id="ideographic space removed"),
+        pytest.param("tools\uff0fcall", "tools/call", id="fullwidth solidus (NFKC)"),
+        pytest.param("tools\u2044call", "tools/call", id="fraction slash"),
+        pytest.param("tools\u2215call", "tools/call", id="division slash"),
+        pytest.param("tools\u29f8call", "tools/call", id="big solidus"),
+        pytest.param("tools\u2571call", "tools/call", id="box-drawing diagonal"),
+        pytest.param("tools\\call", "tools\\call", id="a backslash is no slash"),
+    ],
+)
+def test_lookalike_fold(text: str, folded: str) -> None:
+    assert lookalike_fold(text) == folded

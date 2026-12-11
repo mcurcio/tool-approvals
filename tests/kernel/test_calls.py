@@ -24,7 +24,7 @@ from tool_approvals.kernel.calls import (
     declares_tasks,
     parse_call,
 )
-from tool_approvals.kernel.folding import key_fold
+from tool_approvals.kernel.folding import lookalike_fold
 from tool_approvals.kernel.names import Principal, ServerName, ToolName, is_ticket
 
 PRINCIPAL = Principal("agent-1")
@@ -220,6 +220,10 @@ def test_a_declaration_under_an_escaped_meta_key_is_cut() -> None:
         pytest.param(f'{{"{_CAPS}": ["extensions", "{_ID}"]}}', id="capabilities a list"),
         pytest.param(f'{{"{_CAPS}": {{"extensions": {{"x": "{_ID}"}}}}}}', id="the id as a value"),
         pytest.param(f'{{"{_ID}": {{}}, "extensions": ["{_ID}"]}}', id="the id off the declaration path"),
+        # Path keys are compared under the key fold only, not the lookalike fold (the design record, new question 2).
+        pytest.param(
+            '{"io.modelcontextprotocol\u2215clientCapabilities": {"extensions": []}}', id="path key, division slash"
+        ),
     ],
 )
 def test_a_meta_declaring_nothing_is_forwarded_as_received(meta: str) -> None:
@@ -243,6 +247,31 @@ def test_a_meta_declaring_nothing_is_forwarded_as_received(meta: str) -> None:
         pytest.param(f'{{"{_CAPS}": {{"extensions": ["{_ID}", "{_ID.upper()}"]}}}}', id="exact and variant ids"),
         pytest.param(
             f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol/ta\\u00adsks": {{}}}}}}}}', id="id soft hyphen"
+        ),
+        pytest.param(
+            f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol/ tasks": {{}}}}}}}}', id="id lookalike, space"
+        ),
+        pytest.param(
+            f'{{"{_CAPS}": {{"extensions": ["io.modelcontextprotocol/ tasks"]}}}}', id="id lookalike, space, list"
+        ),
+        pytest.param(
+            f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol\\u2215tasks": {{}}}}}}}}',
+            id="id lookalike, division slash",
+        ),
+        pytest.param(
+            f'{{"{_CAPS}": {{"extensions": ["io.modelcontextprotocol\u2215tasks"]}}}}',
+            id="id lookalike, division slash, list",
+        ),
+        pytest.param(
+            f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol\u2044tasks": {{}}}}}}}}',
+            id="id lookalike, fraction slash",
+        ),
+        pytest.param(
+            f'{{"{_CAPS}": {{"extensions": ["io.modelcontextprotocol\\u2044tasks"]}}}}',
+            id="id lookalike, fraction slash, list",
+        ),
+        pytest.param(
+            f'{{"{_CAPS}": {{"extensions": ["io.modelcontextprotocol/tasks\\t"]}}}}', id="id lookalike, tab, list"
         ),
         pytest.param(f'{{"{_CAPS}": {{"extensions": {{"{_ID}\\u0000": {{}}}}}}}}', id="id NUL"),
         pytest.param(f'{{"{_CAPS}": {{"extensions": ["{_ID}\\udc80"]}}}}', id="id lone surrogate, list"),
@@ -312,8 +341,11 @@ def test_a_cut_that_fails_its_postcondition_is_refused(
     assert _rejected(_DECLARING) is RejectReason.TASK_REQUESTED
 
 
+# Other extension ids: none a lookalike of the Tasks id, and none holding a NUL (both refused on the path).
 _OTHER_IDS = st.lists(
-    st.text(max_size=12).filter(lambda text: key_fold(text) != key_fold(TASKS_EXTENSION)), max_size=3, unique=True
+    st.text(max_size=12).filter(lambda text: lookalike_fold(text) != TASKS_EXTENSION and "\x00" not in text),
+    max_size=3,
+    unique=True,
 )
 
 

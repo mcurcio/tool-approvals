@@ -186,9 +186,8 @@ def test_config_check_resolves_no_secret(tmp_path: Path, monkeypatch: pytest.Mon
     assert main(["--config", str(EXAMPLE), "config", "check"]) == EXIT_OK
 
 
-# The exempting rule the refusal cases start from: deploy on builds, by release-bot, unasked with mode dry-run.
+# The exempting rule the refusal cases start from: deploy on builds, by any principal, unasked with mode dry-run.
 _EXEMPTING: Mapping[str, Any] = {
-    "principal": ["release-bot"],
     "server": ["builds"],
     "tool": ["deploy"],
     "require": "reviewed",
@@ -205,13 +204,25 @@ _EXEMPTING: Mapping[str, Any] = {
         {"gate.policy.rules.3.server": ["billing"]},
         # The floor applies only on an exempting rule: elsewhere a broad regex is a choice, not an exemption.
         {"gate.policy.rules.0.tool": {"regex": ".*"}},
-        # Some listed triples left to the rule itself: it can apply, so it loads.
+        # Some listed pairs left to the rule itself: it can apply, so it loads.
         {"gate.policy.rules.3.server": ["files"], "gate.policy.rules.3.tool": ["delete_a", "deploy"]},
+        # An earlier rule naming principals is not judged: whether it decides depends on who calls.
+        {
+            "gate.policy.rules.3": {"principal": ["release-bot"], "server": ["builds"], "require": "none"},
+            "gate.policy.rules.4": copy.deepcopy(dict(_EXEMPTING)),
+        },
     ],
-    ids=["as written", "server regex", "behind an attribute rule", "broad regex elsewhere", "partly decided"],
+    ids=[
+        "as written",
+        "server regex",
+        "behind an attribute rule",
+        "broad regex elsewhere",
+        "partly decided",
+        "behind a rule naming principals",
+    ],
 )
 def test_an_exempting_rule_loads(changes: Mapping[str, Any], tmp_path: Path) -> None:
     case = {"set": {"gate.policy.rules.3": copy.deepcopy(dict(_EXEMPTING)), **changes}}
     cfg = load(_write(tmp_path, _edit(_yaml().load(EXAMPLE), case)))
     assert cfg.gate is not None
-    assert cfg.gate.policy.rules[3].no_approval_when is not None
+    assert cfg.gate.policy.rules[-1].no_approval_when is not None

@@ -460,11 +460,11 @@
     FORM_KEY: "fedcba9876543210fedcba9876543210"
   expect: ["approvals.desk.web_app.icons[0].file: cannot read the file /path/to/absent-icon.png"]
 
-# Argument exemptions. Each case appends an exempting rule as rules[3] (deploy on builds, by release-bot, unasked
+# Argument exemptions. Each case appends an exempting rule as rules[3] (deploy on builds, by any principal, unasked
 # with mode dry-run), then breaks one thing in it or beside it.
 - name: an exemption on a rule that requires no approval
   set:
-    gate.policy.rules.3: &exempting { principal: [release-bot], server: [builds], tool: [deploy], require: reviewed, no_approval_when: [{ arguments: { mode: { values: [dry-run] } } }] }
+    gate.policy.rules.3: &exempting { server: [builds], tool: [deploy], require: reviewed, no_approval_when: [{ arguments: { mode: { values: [dry-run] } } }] }
     gate.policy.rules.3.require: none
   expect: ["gate.policy.rules[3].no_approval_when: an exemption needs a rule that requires approval"]
 
@@ -476,9 +476,17 @@
   set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.server: { regex: "approvals-[a-z]+" } }
   expect: ["gate.policy.rules[3].no_approval_when: the rule's server matches the wait route, which is decided before policy"]
 
-- name: an exempting rule naming its principal as a glob
-  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.principal: "release-*" }
-  expect: ["gate.policy.rules[3].principal: an exempting rule names this as a list or a regex, not a glob"]
+- name: an exempting rule naming its principals as a list
+  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.principal: [release-bot] }
+  expect: ["gate.policy.rules[3].principal: an exempting rule names no principal: it applies to every agent, and who may call the tool is the gateway's authorization"]
+
+- name: an exempting rule naming its principals as a regex
+  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.principal: { regex: "release-[a-z]+" } }
+  expect: ["gate.policy.rules[3].principal: an exempting rule names no principal: it applies to every agent, and who may call the tool is the gateway's authorization"]
+
+- name: an exempting rule naming every principal as '*'
+  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.principal: "*" }
+  expect: ["gate.policy.rules[3].principal: an exempting rule names no principal: it applies to every agent, and who may call the tool is the gateway's authorization"]
 
 - name: an exempting rule leaving out its tool
   set: { gate.policy.rules.3: *exempting }
@@ -490,8 +498,12 @@
   expect: ["gate.policy.rules[3].no_approval_when: rules[0] decides every call this rule names, so its exemptions never apply"]
 
 - name: an exempting rule decided by two earlier rules
-  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.principal: [ci-1], gate.policy.rules.3.server: [files, mail], gate.policy.rules.3.tool: [delete_a] }
-  expect: ["gate.policy.rules[3].no_approval_when: rules[0], rules[2] decide every call this rule names, so its exemptions never apply"]
+  set:
+    gate.policy.rules.3: { server: mail, require: none }
+    gate.policy.rules.4: *exempting
+    gate.policy.rules.4.server: [files, mail]
+    gate.policy.rules.4.tool: [delete_a]
+  expect: ["gate.policy.rules[4].no_approval_when: rules[0], rules[3] decide every call this rule names, so its exemptions never apply"]
 
 - name: an exempt argument with both values and regex
   set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.no_approval_when.0.arguments.mode.regex: "dry-run" }
@@ -591,8 +603,12 @@
     - "gate.policy.rules[3].no_approval_when: Tuple should have at least 1 item"
 
 - name: an exempting rule's name regex that matches anything
+  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.tool: { regex: ".+" } }
+  expect: ["gate.policy.rules[3].tool.regex: matches anything"]
+
+- name: an exempting rule's principal regex that matches anything is refused as a principal, not by the floor
   set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.principal: { regex: ".+" } }
-  expect: ["gate.policy.rules[3].principal.regex: matches anything"]
+  expect: ["gate.policy.rules[3].principal: an exempting rule names no principal"]
 
 - name: an exempt argument regex that matches anything
   set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.no_approval_when.0.arguments.target: { regex: "[^\n]+", optional: true } }

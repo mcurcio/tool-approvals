@@ -27,6 +27,7 @@ from tests.gate.harness import (
     tools_call,
 )
 from tests.gate.v1_client import from_json, read_verdict
+from tool_approvals.contract.check.v1 import check_pb2
 from tool_approvals.gate.core.check import CheckVerdict, Pass, Pending
 from tool_approvals.gate.core.wording import agent_text
 
@@ -41,15 +42,19 @@ def _on_the_wire(verdict: CheckVerdict) -> CheckVerdict:
     return replace(verdict, exemptions=()) if isinstance(verdict, Pending) else verdict
 
 
+def _check_request(case: Case, replaces_params: bool) -> check_pb2.CheckRequest:
+    return check_request(case.params, replaces_params=replaces_params, principal=case.principal, server=case.server)
+
+
 async def _over_check_grpc(gate: Gate, case: Case, replaces_params: bool) -> None:
-    response = await check_grpc(gate, check_request(case.params, replaces_params=replaces_params))
+    response = await check_grpc(gate, _check_request(case, replaces_params))
     verdict = expected(case, replaces_params=replaces_params)
     assert read_verdict(response) == _on_the_wire(verdict)
     assert response.agent_text == agent_text(verdict, WAIT_TOOL)
 
 
 async def _over_check_json(gate: Gate, case: Case, replaces_params: bool) -> None:
-    reply = await check_json(gate, check_request(case.params, replaces_params=replaces_params))
+    reply = await check_json(gate, _check_request(case, replaces_params))
     assert reply.status_code == 200
     assert reply.headers["content-type"] == "application/json"
     response = from_json(reply.text)
@@ -59,11 +64,16 @@ async def _over_check_json(gate: Gate, case: Case, replaces_params: bool) -> Non
 
 
 async def _over_ext_mcp(gate: Gate, case: Case, replaces_params: bool) -> None:
-    assert_ext_mcp_shows(await ext_mcp(gate, mcp_request(case.params)), expected(case, replaces_params=True))
+    assert_ext_mcp_shows(
+        await ext_mcp(gate, mcp_request(case.params, server=case.server, principal=case.principal)),
+        expected(case, replaces_params=True),
+    )
 
 
 async def _over_ext_authz(gate: Gate, case: Case, replaces_params: bool) -> None:
-    response = await ext_authz(gate, authz_request(tools_call(case.params, b"7")))
+    response = await ext_authz(
+        gate, authz_request(tools_call(case.params, b"7"), principal=case.principal, server=case.server)
+    )
     verdict = expected(case, replaces_params=False)
     if isinstance(verdict, Pass):
         assert_allowed(response)

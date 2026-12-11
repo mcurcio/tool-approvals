@@ -10,7 +10,7 @@ from typing import Final
 from tests.gate.harness import DEPLOY_WHITELISTS, PRINCIPAL, REVIEWED, SERVER
 from tool_approvals.gate.core.check import CheckVerdict, Pass, Pending, Unavailable
 from tool_approvals.kernel.calls import MAX_PARAMS_BYTES, RejectReason
-from tool_approvals.kernel.names import Ticket
+from tool_approvals.kernel.names import Principal, ServerName, Ticket
 from tool_approvals.kernel.requests import (
     CallRef,
     Claimed,
@@ -30,6 +30,7 @@ GATED: Final = b'{ "name" : "delete_file",  "arguments" : {"path": "/srv/a.txt",
 FREE: Final = b'{"name":"read_file","arguments":{"path":"/srv/a.txt"}}'
 GHOSTLY: Final = b'{"name":"ghost_tool"}'
 _CAPABILITIES: Final = b'"io.modelcontextprotocol/clientCapabilities"'
+_CAPS_NUL: Final = b'"io.modelcontextprotocol/clientCapabilities\\u0000"'
 
 
 def _declaring(tool: bytes, extensions: bytes) -> bytes:
@@ -47,6 +48,7 @@ DECLARING_FREE: Final = _declaring(b"read_file", _TASKS_OBJECT)
 CUT_GATED: Final = _declaring(b"delete_file", b"{}")
 CUT_FREE: Final = _declaring(b"read_file", b"{}")
 TICKET: Final = Ticket("dGlja2V0LTEyMzQ1Njc4OTAx")
+OTHER: Final = Principal("agent-9")  # a second principal, named by no rule
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +65,8 @@ class Case:
     # Through a gateway that cannot replace params, when that differs: a declaring call is TASK_REQUESTED, asking
     # neither policy nor Approvals.
     unreplaced: CheckVerdict | None = None
+    principal: Principal = PRINCIPAL  # who makes the call, as every mapping attests it
+    server: ServerName = SERVER  # the server the call is routed to
 
 
 def expected(case: Case, *, replaces_params: bool) -> CheckVerdict:
@@ -74,7 +78,7 @@ def approvals_calls(case: Case, *, replaces_params: bool) -> list[tuple[str, obj
     if not replaces_params and case.unreplaced is not None:
         return []
     sent = case.params if case.sent is None else case.sent
-    return [(method, (CallRef(PRINCIPAL, SERVER, sent), REVIEWED)) for method in case.asked]
+    return [(method, (CallRef(case.principal, case.server, sent), REVIEWED)) for method in case.asked]
 
 
 _UNREPLACEABLE: Final = Rejected(RejectReason.TASK_REQUESTED)
@@ -89,7 +93,9 @@ def _exempted(name: str, arguments: bytes | None) -> "Case":
     return Case(f"exempted: {name}", _deploy(arguments), Pass())
 
 
-def _not_exempted(name: str, params: bytes, whitelists: tuple[Whitelist, ...] = DEPLOY_WHITELISTS) -> "Case":
+def _not_exempted(
+    name: str, params: bytes, whitelists: tuple[Whitelist, ...] = DEPLOY_WHITELISTS, server: ServerName = SERVER
+) -> "Case":
     """A call the exempting rule does not exempt: it needs a yes, and the agent is told the exempt forms."""
     return Case(
         f"not exempted: {name}",
@@ -98,6 +104,7 @@ def _not_exempted(name: str, params: bytes, whitelists: tuple[Whitelist, ...] = 
         claim=(NotApproved(),),
         request=(Ticketed(TICKET),),
         asked=("claim", "request"),
+        server=server,
     )
 
 
@@ -105,6 +112,8 @@ def _not_exempted(name: str, params: bytes, whitelists: tuple[Whitelist, ...] = 
 # unasked; any other needs a yes.
 EXEMPTION_CASES: Final = (
     _exempted("mode listed", b'{"mode":"dry-run"}'),
+    # An exempting rule names no principal: the exempt form runs unasked whoever calls it.
+    Case("exempted: mode listed, from another principal", _deploy(b'{"mode":"dry-run"}'), Pass(), principal=OTHER),
     _exempted("an optional regex argument", b'{"mode":"plan","target":"web-1"}'),
     _exempted("an optional boolean", b'{"mode":"plan","verbose":false}'),
     _exempted("no arguments, the empty whitelist", b"{}"),
@@ -122,6 +131,7 @@ EXEMPTION_CASES: Final = (
     _not_exempted("1 for true", _deploy(b'{"mode":"plan","verbose":1}')),
     _not_exempted("null", _deploy(b'{"mode":null}')),
     _not_exempted("a tool the rule does not list", _deploy(b'{"mode":"dry-run"}', b"deploy2"), ()),
+    _not_exempted("a server the rule does not list", _deploy(b'{"mode":"dry-run"}'), (), ServerName("files2")),
 )
 
 
@@ -208,6 +218,43 @@ CASES: Final = (
         "the Tasks id in another case, list form",
         _declaring(b"read_file", b'["io.modelcontextprotocol/Tasks"]'),
         Rejected(RejectReason.MALFORMED),
+    ),
+    # The lookalike fold (whitespace removed, confusable slashes read as `/`) of the Tasks id, in either form.
+    *(
+        Case(
+            f"a lookalike of the Tasks id, {what}",
+            _declaring(b"read_file", extensions),
+            Rejected(RejectReason.MALFORMED),
+        )
+        for what, extensions in (
+            ("a space, object form", b'{"io.modelcontextprotocol/ tasks":{}}'),
+            ("a space, list form", b'["io.modelcontextprotocol/ tasks"]'),
+            ("a division slash, object form", b'{"io.modelcontextprotocol\\u2215tasks":{}}'),
+            ("a division slash, list form", '["io.modelcontextprotocol\u2215tasks"]'.encode()),
+            ("a fraction slash, object form", '{"io.modelcontextprotocol\u2044tasks":{}}'.encode()),
+            ("a fraction slash, list form", b'["io.modelcontextprotocol\\u2044tasks"]'),
+        )
+    ),
+    # A NUL or a lone surrogate on the declaration path: a server could read either as the real key or id.
+    *(
+        Case(f"{what} on the declaration path", params, Rejected(RejectReason.MALFORMED))
+        for what, params in (
+            ("a NUL in an extension id", _declaring(b"read_file", b'["io.modelcontextprotocol/tasks\\u0000"]')),
+            (
+                "a lone surrogate in an extension id",
+                _declaring(b"read_file", b'{"io.modelcontextprotocol/tasks\\udc80":{}}'),
+            ),
+            (
+                "a NUL in a path key",
+                b'{"name":"read_file","_meta":{' + _CAPS_NUL + b':{"extensions":["io.modelcontextprotocol/tasks"]}}}',
+            ),
+            (
+                "a lone surrogate in a path key",
+                b'{"name":"read_file","_meta":{'
+                + _CAPABILITIES
+                + b':{"extensions\\ud800":["io.modelcontextprotocol/tasks"]}}}',
+            ),
+        )
     ),
     Case("_meta a string", b'{"name":"read_file","_meta":"tasks"}', Rejected(RejectReason.MALFORMED)),
     Case("_meta an array", b'{"name":"read_file","_meta":[]}', Rejected(RejectReason.MALFORMED)),

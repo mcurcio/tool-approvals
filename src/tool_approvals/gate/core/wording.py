@@ -63,7 +63,8 @@ def agent_text(verdict: CheckVerdict, exposed_wait_tool: str) -> str:
 
 def _exempt_form(whitelist: Whitelist) -> str:
     """The sentence telling the agent one form of this tool's call that runs without approval: each argument in
-    file order, values as JSON, `optionally ` before each optional one, joined by `; `."""
+    file order, its name and any pattern as one JSON string literal each (`quoted`), so nothing the operator wrote
+    inside one can end the quoting; values as JSON; `optionally ` before each optional one; joined by `; `."""
     if not whitelist.arguments:
         return "This tool runs without approval when called with no arguments."
     accepts = "; ".join(_accepts(name, spec) for name, spec in whitelist.arguments.items())
@@ -72,8 +73,8 @@ def _exempt_form(whitelist: Whitelist) -> str:
 
 def _accepts(name: str, spec: ArgumentSpec) -> str:
     what = (
-        f"matching `{spec.pattern}`"
+        f"matching {quoted(spec.pattern)}"
         if spec.pattern is not None
         else "one of " + ", ".join(json.dumps(value.value, ensure_ascii=False) for value in spec.values)
     )
-    return f"{'optionally ' if spec.optional else ''}`{name}` {what}"
+    return f"{'optionally ' if spec.optional else ''}{quoted(name)} {what}"

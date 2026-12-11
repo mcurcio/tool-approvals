@@ -249,9 +249,8 @@ gate:
   policy:
     kind: rules
     rules:
-      - principal: [release-bot, ci-runner]  # exempting rules name all three as a list or {regex: …}
-        server: [builds]
-        tool: [deploy]
+      - server: [builds]                     # an exempting rule names server and tool as a list or {regex: …},
+        tool: [deploy]                       # and no principal: it applies to every agent
         require: reviewed                    # an exemption only sits on a rule that requires approval
         no_approval_when:                    # one or more whitelists; a call that fits any one runs unasked
           - arguments:
@@ -264,8 +263,14 @@ gate:
 
 **Name matchers.** `principal`, `server` and `tool`, on every rule, take one of three forms: a string is a glob
 (fnmatch, case-sensitive, as before); a list holds exact names; `{regex: …}` is an RE2 pattern matched against the
-whole name. On a rule with `no_approval_when`, all three must be given, each as a list or a regex, never a glob: a
-new agent, server or tool gains no unasked call until it is named.
+whole name. On a rule with `no_approval_when`, `server` and `tool` must be given, each as a list or a regex, never
+a glob: a new server or tool gains no unasked call until it is named.
+
+**Exempting rules name no principal.** An exemption is a property of the tool and its arguments, the same for every
+agent: approval rules say which tools need a person, and no agent is exempted over another. Which agents may call a
+tool at all is the gateway's authorization, so an agent that should not use a tool has it disabled there. A rule
+with `no_approval_when` that gives `principal` in any form, the glob `'*'` included, is refused at load; left out,
+the rule matches every principal, as any rule without the key does.
 
 **Matching.** When the matched rule has `no_approval_when`, the call runs without approval if, and only if, it fits
 at least one whitelist: **every** key of `arguments` is named in it (exact code points), **every** named argument
@@ -283,7 +288,8 @@ not marked `optional` is present, and **every** present value is accepted by its
 
 Rules stay first match wins: an exempting rule placed after a broader rule that matches the same calls never
 applies. A gated call on an exempting rule is told, in the Pending words, every whitelist of that rule ("This tool
-runs without approval when called with only: …"), so an agent can choose an exempt form; by then its Approval is
+runs without approval when called with only: …", each name and pattern written as a JSON string), so an agent can
+choose an exempt form; by then its Approval is
 filed, and stays in the approvers' queue until answered or past its `answer_deadline`.
 
 **Read as JSON Schema**, for authors who know it: a whitelist is `properties` with `additionalProperties: false`;
@@ -301,8 +307,9 @@ unknown escape is a load error.
 there) is refused if it fully matches the empty string, or fully matches **every** one of these newline-free,
 printable-ASCII probes: `a`, `Z`, `0`, `-`, a space, `prod; rm -rf /`, `../../etc/passwd`, `$(id)`, `` `id` ``,
 `a|b&c>d<e`, `'"\`, and every printable ASCII character once (U+0020 to U+007E in order). It refuses `.*`, `.+`,
-`[^\n]+`, `[ -~]+` and `[a-z]*`, and accepts `[a-z][a-z0-9-]{0,62}`. It is a floor, not a judge:
-`[a-z0-9]{1,1000}` passes it, so keep patterns as narrow as the tool allows.
+`[^\n]+`, `[ -~]+` and `[a-z]*`, and accepts `[a-z][a-z0-9-]{0,62}`. Open-ended repetition (`*`, `+`, `{n,}`) is
+allowed: `[a-z][a-z0-9-]*` passes. It is a floor, not a judge: `[a-z0-9]{1,1000}` passes it too, so keep patterns
+as narrow as the tool allows.
 
 | Key | Meaning |
 |---|---|
@@ -472,11 +479,13 @@ Besides each value's grammar and the unknown-key and duplicate-key refusals:
 - Every `{regex: …}` and argument `regex`, on any rule: compiles under RE2 and does not set the `i` flag.
 - A rule with `no_approval_when` (paths `gate.policy.rules[i]`, `…no_approval_when[j]`, `…arguments.<name>`):
   requires approval (`an exemption needs a rule that requires approval`); its `server` does not match the wait
-  route's server (`the rule's server matches the wait route, which is decided before policy`); names `principal`,
-  `server` and `tool` each as a list or a regex (`an exempting rule names this as a list or a regex, not a glob`,
-  also when one is left out); when all three are lists, not every listed triple is matched by earlier rules
-  without `attributes` (`rules[k] decides every call this rule names, so its exemptions never apply`; a regex, or an
-  earlier rule with attributes, is not judged); each regex there clears the match-anything floor
+  route's server (`the rule's server matches the wait route, which is decided before policy`); gives no
+  `principal` in any form (`an exempting rule names no principal: it applies to every agent, and who may call the
+  tool is the gateway's authorization`); names `server` and `tool` each as a list or a regex (`an exempting rule
+  names this as a list or a regex, not a glob`, also when one is left out); when both are lists, not every listed
+  pair is matched by earlier rules without `attributes` whose `principal` is `'*'`, written or left out (`rules[k]
+  decides every call this rule names, so its exemptions never apply`; a regex, an earlier rule with attributes, or
+  an earlier rule naming principals is not judged); each regex there clears the match-anything floor
   (`matches anything`); `no_approval_when` not empty and no whitelist the same as another
   (`the same whitelist as no_approval_when[k]`, whatever the order of its arguments and values).
 - Each exempt argument: exactly one of `values` and `regex` (`give exactly one of values and regex`); `values` not
