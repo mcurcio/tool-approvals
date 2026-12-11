@@ -1,9 +1,11 @@
 # Tasks rule and argument exemptions: two rules in the core, the same on every gateway
 
-> **Status:** proposed 2026-12-11; the maintainer's answers to the first draft's three questions are folded in.
-> **Layer:** module and interfaces (two core rules, one policy-file key, one Check API field and verdict).
+> **Status:** proposed 2026-12-11, revised the same day after two reviews (answers in §8). The maintainer's
+> answers to the first draft's three questions are folded in.
+> **Layer:** module and interfaces (two core rules, one policy-file key, one Check API field and verdict). It
+> reopens one system-layer sentence (§2, "Reopened").
 >
-> `domain (agreed)` → `system (agreed)` → `service (unchanged)` → **`module + interfaces (this page)`** → `implementation`
+> `domain (agreed)` → `system (one sentence reopened)` → `service (unchanged)` → **`module + interfaces (this page)`** → `implementation`
 >
 > **Asked of the maintainer:** agree the whitelist schema in §3, so the build can start. **Open questions:** §7.
 
@@ -26,14 +28,16 @@ Verbatim, dated, tagged. Only R1 and R2 are requirements; everything else is gui
 
 | Term | Meaning |
 |---|---|
-| Tasks declaration | `_meta["io.modelcontextprotocol/clientCapabilities"].extensions` naming `io.modelcontextprotocol/tasks` on a request. It says the client *could* follow a task. Under SEP-2663 it is the only thing that lets a server answer with a task |
+| Tasks declaration | On one request, `_meta["io.modelcontextprotocol/clientCapabilities"].extensions` naming `io.modelcontextprotocol/tasks`, as a member key of the object form or an element of the list form. It says the client *could* follow a task. Under SEP-2663 it is what lets a server answer that request with a task |
+| Declaration path | The three keys leading to a declaration: `_meta` → `io.modelcontextprotocol/clientCapabilities` → `extensions`, then the extension id |
 | Task request | The `task` member in `tools/call` params: an explicit ask to run this call as a task |
-| Forwarded params | The params bytes a Pass tells the adapter to forward: the received bytes, or the received bytes with the declaration cut out |
-| Replaces params | Whether a mapping can forward bytes other than the ones it received. A fact about the gateway, fixed in each mapping's code, never operator config |
+| Forwarded params | The params bytes the gateway forwards after a Pass: the received bytes, or the received bytes with every declaration cut out |
+| Replaces params | Whether a mapping's gateway can forward bytes other than the ones it received. For the agentgateway and Envoy mappings a fact fixed in the mapping's code; for the Check API the caller's request field. Never operator config |
 | Exemption | `no_approval_when` on a requiring rule: one or more argument whitelists. A call that fits one runs without approval |
 | Argument whitelist | Every argument an exempted call may carry, each with what it accepts (`values` or `regex`) and whether it may be left out |
-| Name matcher | What `principal`, `server` and `tool` hold: a glob (as today), an exact name, a list of exact names, or `{regex: …}` |
-| Key fold | NFKC, casefold, NFKC again, format characters removed: the normaliser `lookalike_tools_call` already uses, now shared |
+| Name matcher | What `principal`, `server` and `tool` hold: a glob (as today), a list of exact names, or `{regex: …}` |
+| Key fold | NFKC, casefold, NFKC again, format characters (Unicode category Cf) removed. Moves from `gate.core.messages` to `kernel/folding.py` so the kernel and config can use it; `lookalike_tools_call` keeps its extra whitespace and slash steps on top |
+| Match-anything floor | The load check that refuses a regex accepting the empty string or every probe in a fixed set (§3) |
 
 ## 2. Rule 1: the Tasks rule
 
@@ -48,49 +52,91 @@ the declaration in one gateway's config works there, but puts a protection in co
 
 - SEP-2663: a server may answer a declaring client with a task or a plain result; a client that did not declare
   never gets a task.
-- agentgateway's ext_mcp result `mutated` replaces JSON-RPC `params` before forwarding. The gate uses only `pass`.
-- Envoy ext_authz can change headers, never the body.
+- agentgateway's ext_mcp result `mutated` replaces JSON-RPC `params` before forwarding, and the gateway does not
+  re-run other RBAC on the mutated request. The gate uses only `pass` today.
 - The gate already decides on exact params bytes and leaves `_meta` out of the approval fingerprint (`CallIdentity`).
+- Go's `encoding/json` binds object keys to struct fields case-insensitively with Unicode folding, last key
+  winning: a server written that way reads `Extensions` as `extensions`.
 
 ### Alternatives
 
 | | A. Refuse `tasks/*` off the wait route | B. Each gateway's config strips the declaration | **C. The core cuts it out; a mapping that can forward the result does (chosen)** |
 |---|---|---|---|
-| Can a task stand behind a gated call? | Yes: the server still sees the declaration | No, where config is right | No: no server but the wait server ever sees a declaration |
+| Can a task stand behind a gated call? | Yes: the server still sees the declaration | No, where config is right | No per-request declaration reaches a server but the wait server; see the residual below |
 | Where the rule lives | Partly in gateway config | In every gateway's config | Once, in the core |
 | Config missing | Fails open | Fails closed | No config exists; without the ability the gate refuses, as today |
 
-### The rule (exact text for `kernel/calls.py` and `gate/core/check.py`)
+A and C are not exclusive: §7 question 4 asks whether to add A's refusal as defence in depth.
 
-> **Tasks rule.** No Tasks declaration or task request reaches any server but the wait server. Off the wait route,
-> a `task` member is refused (`task-requested`). A Tasks declaration is cut out and the call is decided as if it
-> were absent; a Pass then names the forwarded params: the received bytes with exactly the declaration's member
-> span (and its separating comma) removed, every other byte identical. A mapping that cannot replace params gets
-> `task-requested` for a declaring call. On the wait route, both pass unchanged.
+### Reopened: one system-layer sentence
 
-Why it holds: the server receives no declaration, so under SEP-2663 it can only answer plainly. With no task
-behind the call there are no `tasks/*` messages to guard, so the message rule (`tasks/*` pass unchecked) stays as
-it is and no mapping needs new config. The cut touches only `_meta`, outside `CallIdentity`, so a yes is the same
-whether or not the call declared, and the approver still sees exactly the call that runs.
+`design/system.md` (§The executor seam) says "Gated calls that declare Tasks stay refused behind gateways, because
+the follow-ups would skip the gate (E3)." This record replaces it with: "A gated call's Tasks declaration is cut out
+before it reaches the server, so no task and no follow-up stands behind it (E3); a gateway that cannot replace
+params refuses a declaring call." E3 itself (no follow-up skips the gate) is unchanged. The executor seam stays open:
+an executor would answer the gated call with its own task, on its own route, as a second caller of `claim`; the
+upstream server still never sees a declaration, and the executor takes Check API verdict field 8 as reserved.
 
-**Code changes:** `parse_call` keeps the `task` refusal and the `_meta`-must-be-an-object check, and reports the
-declaration's member span instead of refusing it (duplicate and escaped keys are already settled by the parser).
-`GatewayContext` gains `replaces_params: bool`. `Pass` gains `params: bytes | None`, set only when bytes were cut.
-The Check API gains the request field `replaces_params` (default `false`) and the verdict `PASS_WITH_PARAMS` with
-`forward_params`; a caller that forwards only on `PASS` fails closed. `declares_tasks` keeps its one reader, the
-wait server.
+### The rule, split where the code that enforces it lives
+
+**In `kernel/calls.py` (`parse_call`, used by the gate and by Approvals):**
+
+> **Reading a declaration.** A `task` member in params is refused (`task-requested`). Along the declaration path, a
+> key that is not one of the path's keys but equals one under the key fold is refused (`malformed`), and so is an
+> extension id (a member key of the object form, a string element of the list form) that equals
+> `io.modelcontextprotocol/tasks` under the key fold without being identical; ids and keys are compared after JSON
+> unescaping. Every member and element that names `io.modelcontextprotocol/tasks` exactly is cut, in either form.
+> The parsed call carries `forward_params`: the received bytes with those items cut (the splice below), or none when
+> nothing was declared. **Postcondition:** `parse_call` on `forward_params` returns the same `CallIdentity`, finds
+> nothing to cut, and the bytes before and after the `_meta` value are identical to the received ones; otherwise
+> the call is refused (`task-requested`).
+
+**In `gate/core/check.py` (`CheckCore.check`):**
+
+> **Forwarding a declaration.** Off the wait route, a parsed call with `forward_params` is refused
+> (`task-requested`) when the gateway cannot replace params (`GatewayContext.replaces_params` false). Otherwise it is
+> decided as if the declaration were absent: Approvals receives `forward_params` in the `CallRef`, and a Pass names
+> them (`Pass.params`). On the wait route nothing is parsed and both pass unchanged.
+
+**In `approvals/app/requests.py` (`_known`):** a `CallRef` whose params still declare Tasks (`forward_params` not
+none) is refused (`task-requested`). The gate never sends one, so this keeps Approvals' own guard for every Requests
+caller.
+
+**The splice (exact).** The walker works on the strictly decoded text, so offsets are characters and the result is
+re-encoded as UTF-8 (lossless, because the decode was strict). A container (the `extensions` object or list) holds
+items `0…n-1`; item `i` spans `[s_i, e_i)`, from its key's opening quote (object) or its value's first character
+(list) to its value's end. The bytes `[e_i, s_{i+1})` are a separator: whitespace, one comma, whitespace. With `K`
+the kept items in order, the container is rewritten as the bytes from its opening bracket to `s_0`, then each kept
+item followed, except the last kept one, by the separator that originally followed it, then the bytes from `e_{n-1}`
+to its closing bracket. Cutting every item leaves `{` + the original leading whitespace + the original trailing
+whitespace + `}` (or the list brackets). Everything outside the container is identical.
+
+The walker is new code, not a report: today `_members` yields only top-level spans. `_members` becomes a thin use
+of one general item walker (`_items`, object or list at any offset), which decodes keys with the same `_DECODER`
+(escapes settled, duplicate keys at any depth already refused) and yields each item's start, value start and end.
+
+Why it holds: the server receives no per-request declaration, so under SEP-2663 it can only answer that call
+plainly; with no task behind the call there are no `tasks/*` messages to guard, so the message rule (`tasks/*` pass
+unchecked) stays as it is and no mapping needs new config. The cut touches only `_meta`, outside `CallIdentity`, so a
+yes is the same whether or not the call declared, and the approver sees exactly the call that runs. The fold check
+closes the path a folding server would read and an exact reader would not; the postcondition fails closed on any
+cut the splice got wrong.
+
+**Residual.** The claim covers per-request declarations only. `initialize` and every other non-`tools/call`
+message pass unchecked (`gate/core/messages.py`), so where a protocol version lets a session-level capability stand
+in for the per-request declaration, a server still sees one; and a server that answers with a task despite SEP-2663
+would then receive `tasks/*` follow-ups unchecked. §7 question 4.
 
 ### Capability, not a rule
 
-Each mapping only says whether its gateway can replace params; the rule is the core's alone.
+Each mapping only says whether its gateway can replace params; the rule is the core's alone. **This table is the one
+place the Envoy limit is described**; every other mention links here.
 
 | Mapping | `replaces_params` | A declaring `tools/call` off the wait route |
 |---|---|---|
-| agentgateway ext_mcp | `true` | `mutated` with the forwarded params and the same header mutation; the guardrail stays last |
-| Envoy ext_authz | `false`: ext_authz cannot change a body | `task-requested`, as today: such clients reach only the wait tool behind Envoy |
-| Check API | the caller's field | `PASS_WITH_PARAMS` when the caller can forward it, else `task-requested` |
-
-No new Envoy mapping is planned; one would be another adapter carrying the same rule.
+| agentgateway ext_mcp | `true` (code) | `mutated` with the forwarded params and the same header mutation; the guardrail stays last, because the gateway runs no other RBAC on a mutated request |
+| Envoy ext_authz | `false` (code): ext_authz can change headers, never the body | `task-requested`, as today: a client that declares Tasks on every call reaches only the wait tool behind Envoy. No other Envoy mapping is planned; one would be another adapter carrying the same rule |
+| Check API | the caller's request field | `pass_with_params` when the caller sets it, else `task-requested`. A caller that sets it must forward `forward_params` **in place of** the params span; forwarding the original body fails open, and `check-api.md` says so |
 
 ## 3. Rule 2: argument exemptions
 
@@ -103,18 +149,25 @@ whole. An operator who wants `deploy` in dry-run mode to run unasked has no way 
 
 - AWS IAM `Condition`: exact operators preferred to patterns; a missing key makes the condition false.
 - Cedar `when { context.x == "v" }`: typed equality.
-- JSON Schema `additionalProperties: false`: an object is valid only if every key is declared. The whitelist is
-  that, plus a value set per key.
+- JSON Schema `properties` + `required` + `additionalProperties: false` + `enum` + `pattern`: weighed below.
 - Prefix rules such as `Bash(cmd:*)` in agent harnesses: their bypass history is why there is no match-anything.
 - RE2: regular expressions in linear time, no backtracking, so a pattern cannot be made to run for ever.
-- Go's `encoding/json` binds keys case-insensitively with Unicode folding, last key winning: why named keys may not
-  collide under the key fold.
+- Go's `encoding/json` key folding (above): why named arguments may not collide under the key fold.
 
 ### Choice
 
-An exemption sits on the requiring rule it exempts, so it can only remove the approval step, never add one, and rule
-order cannot misfire. It is an explicit whitelist over the call's **whole** argument set: an argument the
-whitelist does not name means approval is required. Matching on an exempting rule is a list or a regex, never `*`.
+An exemption sits on the requiring rule it exempts, so it can only remove that rule's approval step, never add one.
+Rules stay first-match-wins, so an exempting rule placed after a broader requiring rule never applies; the load
+check below refuses the provable case (every named call decided earlier), and §6 states the rest. It is an explicit
+whitelist over the call's **whole** argument set: an argument the whitelist does not name means approval is
+required. Matching on an exempting rule is a list or a regex, never a glob.
+
+**Why not a JSON Schema profile.** Infra authors know the vocabulary, and MCP tools publish `inputSchema` in it. But
+a profile would keep the names and change the meanings: JSON Schema `pattern` is an unanchored ECMA-262 search, so
+authors would write `^…$` and meet the `^a|b$` trap; `enum` compares numbers by value, so `1` equals `1.0`; one
+whitelist entry would take three keywords in three places. And a copy of a tool's `inputSchema` describes what the
+tool *accepts*, which pasted in would exempt every call. `configuration.md` gives the JSON Schema reading of each key
+for authors who know it.
 
 ### Schema
 
@@ -123,22 +176,23 @@ gate:
   policy:
     kind: rules
     rules:
-      - principal: [release-bot, ci-runner]  # exempting rules name all three: an exact name, a list, or {regex: …}
-        server: builds
-        tool: deploy
+      - principal: [release-bot, ci-runner]  # exempting rules name all three as a list or {regex: …}
+        server: [builds]
+        tool: [deploy]
         require: reviewed                    # an exemption only sits on a rule that requires approval
         no_approval_when:                    # one or more whitelists; a call that fits any one runs unasked
           - arguments:
-              mode:    { values: ["dry-run", "plan"] }                     # required unless optional: true
-              target:  { regex: "[a-z][a-z0-9-]{0,62}", optional: true }   # a string, full match, RE2 syntax
+              mode:    { values: ['dry-run', 'plan'] }                     # required unless optional: true
+              target:  { regex: '[a-z][a-z0-9-]{0,62}', optional: true }   # a string, full match, RE2 syntax
               verbose: { values: [true, false], optional: true }
           - arguments: {}                    # deploy with no arguments at all
-      default: none
+    default: none
 ```
 
-`principal`, `server` and `tool` on **every** rule now take a name matcher, so each key has one grammar: a string
-is a glob as today; a list holds exact names; `{regex: …}` is an RE2 full match. On an exempting rule, all three
-must be given, a string may hold no glob character (`*`, `?`, `[`), and a regex may not match anything (below).
+`principal`, `server` and `tool` on **every** rule take a name matcher, so each key has one grammar: a string is a
+glob as today; a list holds exact names; `{regex: …}` is an RE2 full match. On an exempting rule all three must be
+given as a list or a regex. `configuration.md` advises single-quoting every regex and string value: in a YAML
+double-quoted string `"\b"` is a backspace and an unknown escape is a load error.
 
 ### Matching (exact text for `configuration.md`)
 
@@ -149,35 +203,57 @@ must be given, a string may hold no glob character (`*`, `?`, `[`), and a regex 
 
 - `values` accepts a value identical to one listed: same JSON type and value. Strings, integers and booleans only;
   `true` never equals `1`, `"1"` never equals `1`. No case folding, trimming or glob.
-- `regex` accepts a JSON string that the RE2 pattern matches in full (`.` excludes newline unless the pattern says
-  `(?s)`). A non-string value is not accepted.
-- `null`, floats, arrays and objects are never accepted. There are no nested paths.
+- `regex` accepts a JSON string the pattern matches in full: the binding's `fullmatch` (RE2 `ANCHOR_BOTH`), never
+  the pattern wrapped as `^…$`; patterns are `str` (RE2's UTF-8 mode), never `bytes` (Latin-1). `.` excludes newline
+  unless the pattern says `(?s)`. A non-string value is not accepted.
+- `null`, floats, arrays and objects are never accepted. There are no nested paths (arrays: §7 question 3).
 - Examples that need approval: `{mode:"Dry-Run"}`, `{mode:"dry-run", force:true}`, `{mode:"dry-run", MODE:"x"}`,
   `{target:"web"}` (mode missing), `{mode:"dry-run", target:"Web 1"}`, `{mode:"dry-run", verbose:1}`.
 
-**Load errors (the gate does not start):**
+**The match-anything floor (exact).** A regex on an exempting rule (an argument's `regex`, or a `{regex: …}` name
+matcher there) is refused at load if it fully matches the empty string, or fully matches **every** probe in this
+fixed set of newline-free, printable-ASCII strings:
 
-- `no_approval_when` on a `require: none` rule, or on a rule whose `server` is the wait route (decided before
-  policy, so dead config).
-- An exempting rule that leaves out `principal`, `server` or `tool`, or gives one as a glob.
+| Probe | Why |
+|---|---|
+| `a`, `Z`, `0`, `-`, ` ` (a space) | one per class: lower, upper, digit, punctuation, space |
+| `prod; rm -rf /` | shell separator, flags, path |
+| `../../etc/passwd` | path traversal |
+| `$(id)` and `` `id` `` | command substitution |
+| `a\|b&c>d<e` | pipes and redirects |
+| `'"\` | quotes and backslash |
+| every printable ASCII character once, U+0020 to U+007E in order (95 characters) | the whole printable range |
+
+This refuses `.*`, `.+`, `(?s).+`, `[\s\S]+`, `[^\n]+`, `[ -~]+`, `\S*|\s*`, `[a-z]*` and `.{1,95}`; it accepts
+`[a-z][a-z0-9-]{0,62}`. It is a floor, not a judge: `.{1,94}` and `[a-z0-9]{1,1000}` pass it (§6, §7 question 2).
+The probes need no newline: `.` already excludes it, so a newline probe is what let `.+` through before.
+
+**Load errors (the gate does not start).** Paths are `gate.policy.rules[i]`, `…no_approval_when[j]`,
+`…arguments.<name>`; the exact problem texts are frozen in §9 Slice B.
+
+- `no_approval_when` on a `require: none` rule, or on a rule whose `server` matcher matches the wait route's server
+  name (glob, list or regex): decided before policy, so dead config.
+- An exempting rule that leaves out `principal`, `server` or `tool`, or gives one as a glob string.
+- An exempting rule whose `principal`, `server` and `tool` are all lists and every listed triple is matched by an
+  earlier rule with no `attributes`: it can never apply. (A regex or an earlier rule with attributes is not judged.)
 - An argument with neither or both of `values` and `regex`; an empty `values`; a duplicated value; a value of a type
-  that cannot be listed; a string holding NUL.
+  that cannot be listed (YAML is read with strict types, so `1` stays an integer); a string holding NUL.
 - An argument name that is empty or padded, or two names in one whitelist equal under the key fold.
-- A whitelist that is identical to another on the same rule; an empty `no_approval_when` list.
-- A regex RE2 cannot compile (backreferences, lookaround, over its memory cap), or a **match-anything** regex: one
-  that fully matches the empty string, or every string in a fixed probe set (one per ASCII class, a newline, a
-  non-ASCII letter, and a 1 KiB string mixing all of them). This refuses `.*`, `.+`, `(?s).+`, `[\s\S]+`
-  and their kin; it cannot judge whether a narrower pattern is right, which stays the author's work. An empty
-  string is listed in `values`.
+- A whitelist identical to another on the same rule; an empty `no_approval_when` list.
+- Any regex, on any rule, that RE2 cannot compile (backreferences, lookaround, over its memory cap) or that sets the
+  `i` flag: RE2's `(?i)` uses Unicode simple folding (`(?i)k` matches U+212A, the Kelvin sign), against "no case
+  folding". On an exempting rule, a regex below the match-anything floor.
 
 Nothing new can raise at run time.
 
-**Storage and code:** a value is a tagged `(ValueKind, str | int | bool)` with `ValueKind` in `{STR, INT, BOOL}`,
-so Python's `True == 1` cannot collapse two values. An argument is `ArgumentSpec(values, regex, optional)`, a
-whitelist a frozen mapping of name to spec. Matching is one pure function, `fits(whitelists, arguments) -> bool`,
-in `RulesFilePolicy`, which already holds `arguments`. `Require` gains `exemptions: tuple[Whitelist, ...] = ()`,
-read only by the Pending words; a third-party policy that sets none is unchanged. The regex engine is RE2, through
-the `google-re2` binding.
+**Storage and layers.** The value types live in the kernel (`kernel/whitelists.py`): pure data, no regex engine,
+so the gate core's `Require` and `Pending` can carry them and the wording can render them. A value is a tagged
+`Value(kind, value)` with `ValueKind` in `{STR, INT, BOOL}`, so Python's `True == 1` cannot collapse two values;
+an argument is `ArgumentSpec(values, pattern, optional)` with the pattern's source text; a whitelist a read-only
+mapping of name to spec. The compiled patterns live in `config/patterns.py`, the one module that imports RE2
+(through the `google-re2` binding, module `re2`); the config view carries each exemption's whitelist with its
+compiled patterns. Matching is one pure function, `fits`, in `gate/policy/arguments.py`. `Require` gains
+`exemptions` (default empty: a third-party policy that sets none is unchanged).
 
 **It cannot widen access, and R1 is untouched.** tool-approvals grants no access: the gateway's authorization
 decides which calls reach the gate. An exemption only turns `Require` into `NoApproval` for a call that its rule
@@ -187,25 +263,30 @@ Exemptions live in operator config no agent can write; approvals and answers are
 ### How it shows
 
 - **An exempted call** is `NoApproval`: no Approval, no ticket, logged by the gate like every `require: none` call.
-- **A gated call whose rule has exemptions:** the Pending words gain one sentence per whitelist, so the agent can
-  choose an exempt form itself: "This tool runs without approval when called with only: `mode` one of "dry-run",
-  "plan"; optionally `target` matching `[a-z][a-z0-9-]{0,62}`; optionally `verbose` one of true, false."
+- **A gated call whose rule has exemptions:** `Require.exemptions` travels into `Pending.exemptions`, and the Pending
+  words gain one sentence per whitelist, so the agent can choose an exempt form itself: "This tool runs without
+  approval when called with only: `mode` one of "dry-run", "plan"; optionally `target` matching
+  `[a-z][a-z0-9-]{0,62}`; optionally `verbose` one of true, false." The words reach every mapping through
+  `agent_text`, as today. The call has by then already filed an Approval (§6).
 - **The approval page** is unchanged; it already shows the exact arguments.
 
 ## 4. Conformance cases
 
 The shared golden cases (`tests/gate/cases.py`) run through every mapping. The expected Tasks result depends only on
-`replaces_params`, fixed in each mapping's code.
+`replaces_params` (§2 table).
 
 | Tasks case | `replaces_params` true | false |
 |---|---|---|
-| Ungated call with the declaration | Pass, declaration cut out | `task-requested` |
-| Gated call with the declaration, no yes yet | `Pending` | `task-requested` |
+| Ungated call with the declaration (object form) | Pass, declaration cut out | `task-requested` |
+| Gated call with the declaration, no yes yet | `Pending`; Approvals got the cut bytes | `task-requested` |
 | Gated call with the declaration, a yes held for the same call without it | Pass, declaration cut out | `task-requested` |
-| Declaration under an escaped key; among other extensions | Only that member cut; other bytes identical | `task-requested` |
+| Declaration under an escaped key; among other extensions; first, middle, last and only member | Only that member cut; other bytes identical | `task-requested` |
+| List form, once, twice, and once escaped (`io.modelcontextprotocol\/tasks`) | Every occurrence cut | `task-requested` |
+| `Extensions` beside `extensions`; `IO.modelcontextprotocol/clientCapabilities`; id `io.modelcontextprotocol/Tasks` (object and list) | `malformed` | `malformed` |
 | `task` member | `task-requested` | `task-requested` |
 | `_meta` a string or an array | `malformed` | `malformed` |
 | Wait route with the declaration | Pass unchanged | same |
+| Approvals' Requests API given declaring params | `task-requested` | same |
 
 | Exemption case (rule of §3) | Expected |
 |---|---|
@@ -217,46 +298,348 @@ The shared golden cases (`tests/gate/cases.py`) run through every mapping. The e
 | Pending words of a gated call on that rule | Names both whitelists |
 
 Per mapping: ext_mcp answers `mutated` with the exact bytes and the header mutation; the agentgateway end-to-end
-suite shows the upstream receives the cut params and a Wait Task still opens and is read; a `PASS`-only Check API
-caller refuses `PASS_WITH_PARAMS`. Config tests: one per load error, and the match-anything probes against
-`.*`, `.+`, `(?s).*`, `[\s\S]+`, `\S*|\s*`, `[a-z]*` (refused) and `[a-z][a-z0-9-]{0,62}` (accepted).
+suite shows the upstream receives the cut params and a Wait Task still opens and is read; a Check API caller that
+does not set `replaces_params` gets `task-requested`, and one that does gets `pass_with_params`. Kernel tests: the
+postcondition refuses a deliberately broken splice (a test seam), and a fuzz over the declaration shapes shows every
+output parses with the same identity. Config tests: one per load error; the floor against every pattern listed in §3
+(refused and accepted); `(a)\1` raises `re2.error`, so a binding that silently falls back to Python's `re` fails CI.
 
-## 5. Docs to change
+## 5. Docs and docstrings to change
 
+- `design/system.md`: the reopened sentence (§2).
+- `design/service.md`: wherever it repeats that declaring calls are refused behind gateways.
+- `design/module.md`: `GatewayContext.replaces_params`, `ParsedCall.forward_params`, `Pass.params`,
+  `Require.exemptions`, `Pending.exemptions`, `kernel/folding.py`, `kernel/whitelists.py`, `config/patterns.py`,
+  `gate/policy/arguments.py`.
+- Docstrings: `kernel/calls.py` (module and `parse_call`), `gate/core/check.py` (`CheckCore.check`, `Pass`),
+  `gate/core/messages.py` (the `tasks/*` rationale now rests on the cut, not the refusal).
 - `wait.md`: "the gated call itself is never a task" is now explained by the Tasks rule.
 - `agentgateway.md`: the guardrail may answer `mutated`, and why it stays last.
-- `envoy.md`: ext_authz cannot replace a body, so Tasks-declaring clients reach only the wait tool there.
-- `check-api.md`: `replaces_params`, `PASS_WITH_PARAMS`, `forward_params`.
-- `configuration.md`: name matchers, `no_approval_when`, its matching text, load errors, the example of §3, and the
-  advice to quote YAML strings (unquoted `no` or `off` load as booleans and fail closed).
-- `design/module.md`: `GatewayContext.replaces_params`, `Pass.params`, `Require.exemptions`, the shared key fold.
+- `envoy.md`: one line linking the capability limit.
+- `check-api.md`: `replaces_params`, `pass_with_params`, `forward_params` replacing the params span, the new field 3
+  wording.
+- `configuration.md`: name matchers, `no_approval_when`, its matching text, the floor and its probes, load errors,
+  the example of §3, the JSON Schema reading, and single-quoting.
 - CHANGELOG through semantic-release, `feat:`; one minor release.
 
 ## 6. Costs
 
-- **Envoy ext_authz:** a Tasks-declaring client still reaches only the wait tool behind Envoy.
-- **A span splice in the kernel:** a new, security-relevant byte operation. Its tests show the output parses and
-  differs from the input only in `_meta`.
-- **Check API contract change:** a new request field and a new verdict.
+- **Envoy ext_authz:** the capability limit in §2.
+- **A span splice in the kernel:** a new, security-relevant byte operation, guarded by the run-time postcondition
+  and by tests.
+- **Check API contract change:** a new request field and a new verdict (additive; an old caller never sets the field,
+  and an unknown verdict is a refusal).
 - **agentgateway's `mutated` path is unproven** on v1.7: the end-to-end suite is the build gate.
+- **The residual of §2:** session-level capabilities and servers that ignore SEP-2663.
 - **A native dependency:** `google-re2` (wheels for the supported platforms). Python's `re` backtracks, so it is
   not safe for operator patterns matched against agent-chosen strings.
 - **Exemptions trust the author's model of the tool.** The whitelist closes the "another argument cancels it" gap,
   but a listed value the server reads differently still runs unasked. The gate does not see tool schemas.
 - **Strictness costs convenience:** a tool that gains a new optional argument needs its whitelist updated before
-  calls using it run unasked. That fails closed.
-- **The match-anything check is a floor, not a judge:** `[a-z0-9]{1,1000}` passes it.
-- **Size:** about 450 lines of code, 600 of tests, seven docs.
+  calls using it run unasked. That fails closed. A tool taking an array of targets cannot be exempted (§7 q3).
+- **Rule order:** an exempting rule shadowed by an earlier one is refused only when provable; one shadowed through a
+  regex or an attribute rule loads and never applies.
+- **The match-anything floor is a floor, not a judge:** `[a-z0-9]{1,1000}` passes it.
+- **Pending words arrive after the Approval is filed.** A non-exempt call files an Approval before the agent learns
+  the exempt forms; an agent that then retries in an exempt form leaves that Approval in the approvers' queue until
+  answered or past its `answer_deadline`, and it counts toward the agent's `waiting_per_principal` cap
+  (`queue-full`) meanwhile.
+- **Size:** about 600 lines of code, 800 of tests, nine docs.
 
 ## 7. Open questions and what happens next
 
-1. **Must an exempting rule name its agents?** *(general guidance)* Today a rule left without `principal` applies to
-   every agent. Read literally, "a list or regex rather than a full dont-care `*`" means an exempting rule must list
-   its agents (or a regex for them), so a new agent gains no unasked call until it is added. The draft does that.
-   The alternative is to require it only of `server` and `tool`, leaving who-may to the gateway's authorization.
-2. **Should a regex have to bound its length?** *(general guidance)* The load check refuses patterns that match
-   anything, not broad ones such as `[a-z0-9]{1,1000}`. Refusing unbounded repetition (`*`, `+`, `{n,}`) at load
+1. **Which keys does "a list or regex rather than a full dont-care `*`" cover on an exempting rule?** *(general
+   guidance)* The draft applies it to `principal`, `server` and `tool`: all three must be a list or a regex, so a new
+   agent gains no unasked call until it is added. Two keys are open: (a) the alternative of requiring it only of
+   `server` and `tool`, leaving who-may to the gateway's authorization; (b) `attributes`, which today take globs,
+   `*` included, and which the draft leaves as they are.
+2. **Should a regex have to bound its length?** *(general guidance)* The floor refuses patterns that accept anything
+   printable, not broad ones such as `[a-z0-9]{1,1000}`. Refusing unbounded repetition (`*`, `+`, `{n,}`) at load
    would make every accepted value bounded, at the cost of a little more typing. The draft does not refuse it.
+3. **Should a whitelist accept an array of target names?** *(general guidance)* Your words were "dynamic attributes
+   like a target name". A tool shaped `{"mode":"plan","targets":["web-1","web-2"]}` cannot be exempted today. One
+   form would be an array whose every item fits the argument's `values` or `regex`, with a maximum count. The draft
+   accepts no arrays.
+4. **Also refuse `tasks/*` off the wait route, as defence in depth?** *(general guidance)* The cut leaves the
+   residual of §2: a server that answers with a task anyway, or a session-level capability, would let `tasks/*`
+   follow-ups pass unchecked. Refusing `tasks/*` everywhere but the wait route closes that, at the cost of one more
+   message rule. The draft does not add it.
 
-Next: with these settled, one PR builds both rules, the docs and the conformance cases, released as one minor
-version.
+Next: with these settled, the slices of §9 build both rules, the docs and the conformance cases, released as one
+minor version.
+
+## 8. Review answers
+
+Two reviews of the first revision, 2026-12-11. Every P0 and P1 is answered in the text; where it moved:
+
+| Finding | Answer |
+|---|---|
+| Floor misses `.+`; "one per ASCII class" undefined | §3 floor rewritten: newline-free printable probes, listed exactly; `.+`, `[^\n]+`, `[ -~]+` refused |
+| List form leaves a declaration standing | §2: every exact occurrence cut, both forms; conformance rows added |
+| Key fold blind spot on the declaration path | §2: fold-variant keys and ids are `malformed` |
+| No run-time check of the forwarded bytes | §2 postcondition, in the kernel beside the cut (one home; Approvals benefits too) |
+| The span is new code | §2: the general walker and the exact splice |
+| Where the rule lives; which bytes Approvals gets | §2 split by enforcing code; `CallRef` carries the cut bytes; Approvals refuses declaring params |
+| Claim wider than the code (`initialize`) | §2 scoped to per-request declarations; residual stated; §7 q4 |
+| Defence in depth for `tasks/*` | §7 q4, not added |
+| Regex flavour gaps | §3: `i` flag refused, `fullmatch`, `str` patterns, `re2.error` test |
+| YAML example does not parse; quoting | §3 example fixed (`default` at four spaces), single-quoting advised |
+| Wait-route load error wording | §3: "whose `server` matcher matches" |
+| Pending words have no path; filed Approval | §3 `Pending.exemptions`; §6 cost |
+| Check API wording | §1 term, §2 table, §5 `check-api.md` |
+| System decision reversed silently | §2 "Reopened"; §5 adds system.md, service.md, docstrings |
+| "Rule order cannot misfire" false | §3 claim removed; provable shadowing a load error; §6 cost |
+| `Whitelist` layer unnamed | §3 storage and layers: kernel types, config patterns, policy matching |
+| JSON Schema not weighed | §3 "Why not a JSON Schema profile" |
+| Arrays of target names | §7 q3, §6 |
+| `attributes` globs on an exempting rule | §7 q1(b) |
+| Key fold cannot be shared from `gate.core` | moves to `kernel/folding.py` (§1, §5) |
+| Proto field numbers and field 3 comment | §9 Slice A: request field 5, verdict field 9 (8 stays reserved), field 3 reworded |
+| Envoy told in four places | §2 table only; others link |
+
+## 9. Slices
+
+Two slices, landed in order: **A, then B branching from A's landed tip** (they share `check.py`, `ports.py`,
+`wording.py` and `cases.py`). Each slice lands green on every repo check. The interfaces below are frozen: an
+implementer who needs a change returns it as a question.
+
+### Slice A: the Tasks rule
+
+**Owned files:** `src/tool_approvals/kernel/folding.py` (new), `kernel/calls.py`, `gate/core/messages.py`,
+`gate/core/ports.py`, `gate/core/check.py`, `gate/core/wording.py` (`_REJECTED` entries only),
+`gate/mappings/ext_mcp.py`, `gate/mappings/ext_authz.py`, `gate/mappings/check_api.py`,
+`approvals/app/requests.py`, `proto/tool_approvals/contract/check/v1/check.proto` and its generated stubs in
+`src/tool_approvals/contract/check/v1/` (`generate_contract.py`), tests under `tests/kernel`, `tests/gate`, `tests/approvals`,
+`tests/e2e` (agentgateway), and the docs `design/system.md`, `design/service.md`, `design/module.md` (Tasks
+entries), `reference/wait.md`, `reference/agentgateway.md`, `reference/envoy.md`, `reference/check-api.md`.
+
+**Frozen interface:**
+
+```python
+# kernel/folding.py
+def key_fold(text: str) -> str:
+    """NFKC, casefold, NFKC again, then every character of Unicode category Cf removed."""
+
+# kernel/calls.py
+@dataclass(frozen=True, slots=True)
+class ParsedCall:
+    identity: CallIdentity
+    arguments: Mapping[str, object]
+    forward_params: bytes | None  # the params with every Tasks declaration cut out; None when none was declared
+
+def parse_call(principal: Principal, server: ServerName, params: bytes) -> ParsedCall | CallRejected: ...
+# declares_tasks(meta) is unchanged: exact keys, its one reader the wait server.
+
+# gate/core/messages.py
+def lookalike_tools_call(method: str) -> bool: ...  # now key_fold(method), whitespace removed, slashes mapped
+
+# gate/core/ports.py
+@dataclass(frozen=True, slots=True)
+class GatewayContext:
+    principal: Principal
+    server: ServerName
+    attributes: Mapping[str, str]
+    deadline: timedelta | None
+    replaces_params: bool  # required: ext_mcp True, ext_authz False, Check API the request's field
+
+# gate/core/check.py
+@dataclass(frozen=True, slots=True)
+class Pass:
+    attested: Principal | None = None
+    params: bytes | None = None  # forward these in place of the received params; None: as received.
+                                 # Never set together with `attested` (the wait route is never cut).
+```
+
+Rejection reasons are the existing `RejectReason` values: `task-requested` (a `task` member; a declaring call where
+`replaces_params` is false; a failed postcondition) and `malformed` (a fold-variant key or id on the declaration
+path). No new reason. Agent words (`wording._REJECTED`, `_REJECTED_NEXT`):
+
+- `TASK_REQUESTED`: "it asks to run as a task, or declares the Tasks extension where this gateway cannot remove
+  the declaration" / "Make the call again without a `task` member and without declaring the Tasks extension."
+
+```proto
+message CheckRequest {
+  string principal = 1;
+  string server = 2;
+  // The exact JSON-RPC params bytes of the call; the gateway forwards them unchanged, except on
+  // pass_with_params, where it forwards forward_params in their place.
+  bytes params = 3;
+  map<string, string> gateway_attributes = 4;
+  // The caller can forward params other than the ones it sent (pass_with_params). Default false.
+  bool replaces_params = 5;
+}
+
+message CheckResponse {
+  oneof verdict {
+    Pass pass = 1;
+    Pending pending = 2;
+    tool_approvals.contract.calls.v1.Refused refused = 3;
+    tool_approvals.contract.calls.v1.Rejected rejected = 4;
+    Unavailable unavailable = 5;
+    QueueFull queue_full = 6;
+    // 8 is the executor's verdict (the gated call returned as a Task), unused until then.
+    PassWithParams pass_with_params = 9;
+  }
+  string agent_text = 7;  // empty for pass and pass_with_params
+}
+
+// Forward the call with forward_params replacing the params span; only when the request set replaces_params.
+message PassWithParams {
+  bytes forward_params = 1;
+}
+```
+
+Mappings: ext_mcp maps `Pass(params=b)` to `McpRequestResult(mutated=b, header_mutation=…)`; ext_authz and a Check
+API request without `replaces_params` never receive one (the core refuses first), and if one ever arrived they answer
+it as `unavailable` (fail closed).
+
+**Tests:** the Tasks rows of §4 in `cases.py`; kernel splice, fold and postcondition tests with the fuzz; Approvals
+refusing declaring params; ext_mcp `mutated`; Check API both ways; the agentgateway end-to-end run.
+
+### Slice B: argument whitelists
+
+**Owned files:** `src/tool_approvals/kernel/whitelists.py` (new), `config/patterns.py` (new),
+`config/sections.py` (`Rule`, name matchers, `Exemption`), `config/views.py` (`RuleView`, `NameMatcher`,
+`ExemptionView`), `config/checks.py` and the view builder, `gate/policy/rules_file.py`,
+`gate/policy/arguments.py` (new), `gate/core/ports.py` (`Require`), `gate/core/check.py` (`Pending`),
+`gate/core/wording.py` (Pending branch), `pyproject.toml` and `uv.lock` (`google-re2`), tests under `tests/config`,
+`tests/gate`, `tests/kernel`, and the docs `reference/configuration.md`, `design/module.md` (exemption entries).
+
+**Frozen interface:**
+
+```python
+# kernel/whitelists.py  (pure data; no regex engine)
+class ValueKind(StrEnum):
+    STR = "str"
+    INT = "int"
+    BOOL = "bool"
+
+@dataclass(frozen=True, slots=True)
+class Value:
+    kind: ValueKind
+    value: str | int | bool
+
+def value_of(json_value: object) -> Value | None:
+    """The tagged value of a parsed JSON value; None for null, a float, an array or an object.
+    bool is tested before int."""
+
+@dataclass(frozen=True, slots=True)
+class ArgumentSpec:
+    values: tuple[Value, ...]  # non-empty, or () when `pattern` is set
+    pattern: str | None        # RE2 source text, matched in full; None when `values` is set
+    optional: bool
+
+@dataclass(frozen=True, slots=True)
+class Whitelist:
+    arguments: Mapping[str, ArgumentSpec]  # read-only, in file order
+
+# config/patterns.py  (the one importer of re2)
+class PatternProblem(StrEnum):
+    NOT_RE2 = "does not compile under RE2"
+    CASE_FOLD = "sets the i flag"
+    MATCH_ANYTHING = "matches anything"
+
+class PatternError(ValueError):
+    problem: PatternProblem
+
+MATCH_ANYTHING_PROBES: Final[tuple[str, ...]]  # exactly the §3 probes
+
+@dataclass(frozen=True, slots=True)
+class FullMatch:
+    source: str
+    def matches(self, value: str) -> bool: ...  # re2 fullmatch on str
+
+def compile_pattern(source: str) -> FullMatch: ...         # raises PatternError(NOT_RE2 | CASE_FOLD)
+def refuse_match_anything(pattern: FullMatch) -> None: ...  # raises PatternError(MATCH_ANYTHING)
+
+# config/views.py
+@dataclass(frozen=True, slots=True)
+class NameMatcher:
+    glob: str | None
+    names: frozenset[str] | None
+    regex: FullMatch | None  # exactly one of the three is set
+    def matches(self, name: str) -> bool: ...  # glob: fnmatchcase, as today
+
+@dataclass(frozen=True, slots=True)
+class ExemptionView:
+    whitelist: Whitelist
+    patterns: Mapping[str, FullMatch]  # argument name → compiled pattern, for each argument with one
+
+@dataclass(frozen=True, slots=True)
+class RuleView:
+    principal: NameMatcher
+    server: NameMatcher
+    tool: NameMatcher
+    require: RequirementName | None
+    attributes: Mapping[str, str]
+    exemptions: tuple[ExemptionView, ...]  # () unless `no_approval_when`
+
+# gate/policy/arguments.py
+def fits(exemption: ExemptionView, arguments: Mapping[str, object]) -> bool: ...
+
+# gate/core/ports.py
+@dataclass(frozen=True, slots=True)
+class Require:
+    requirement: RequirementName
+    exemptions: tuple[Whitelist, ...] = ()
+
+# gate/core/check.py
+@dataclass(frozen=True, slots=True)
+class Pending:
+    ticket: Ticket
+    exemptions: tuple[Whitelist, ...] = ()
+```
+
+`RulesFilePolicy.decide`: the first matching rule decides; a matched requiring rule whose any exemption `fits` is
+`NoApproval`, else `Require(requirement, tuple(e.whitelist for e in rule.exemptions))`. `CheckCore` copies
+`Require.exemptions` into `Pending` on `Ticketed`.
+
+**Rules-file schema** (`config/sections.py`, pydantic, strict scalars):
+
+```python
+class RegexName(Section):
+    regex: Text
+
+type NameMatcherField = Text | Annotated[tuple[Text, ...], Field(min_length=1)] | RegexName
+
+class Argument(Section):
+    values: Annotated[tuple[StrictStr | StrictInt | StrictBool, ...], Field(min_length=1)] | None = None
+    regex: Text | None = None
+    optional: bool = False
+
+class Exemption(Section):
+    arguments: dict[Text, Argument]
+
+class Rule(Section):
+    principal: NameMatcherField = DEFAULT_PATTERN
+    server: NameMatcherField = DEFAULT_PATTERN
+    tool: NameMatcherField = DEFAULT_PATTERN
+    attributes: dict[Text, Text] = {}
+    require: Text
+    no_approval_when: Annotated[tuple[Exemption, ...], Field(min_length=1)] | None = None
+```
+
+**Load error texts** (each prefixed by its path; `R` = `gate.policy.rules[i]`):
+
+| Path | Text |
+|---|---|
+| `R.no_approval_when` | `an exemption needs a rule that requires approval` |
+| `R.no_approval_when` | `the rule's server matches the wait route, which is decided before policy` |
+| `R.principal` / `.server` / `.tool` | `an exempting rule names this as a list or a regex, not a glob` (also when left out) |
+| `R.no_approval_when` | `rules[k] decides every call this rule names, so its exemptions never apply` |
+| `R.no_approval_when[j].arguments.<name>` | `give exactly one of values and regex` |
+| `R.no_approval_when[j].arguments.<name>.values` | `a value is listed twice` / `a string holds NUL` |
+| `R.no_approval_when[j].arguments` | `an argument name is empty or padded` / `<a> and <b> are the same name under the key fold` |
+| `R.no_approval_when[j]` | `the same whitelist as no_approval_when[k]` |
+| any `…regex` | `PatternProblem` text: `does not compile under RE2`, `sets the i flag`, `matches anything` |
+
+An empty `values` or `no_approval_when`, and a value of a type that cannot be listed, are pydantic errors at the
+same paths.
+
+**Pending sentence** (appended to the Pending words, one per whitelist, in file order; values as JSON):
+"This tool runs without approval when called with only: `<name>` one of <v1>, <v2>; optionally `<name>` matching
+`<pattern>`." Arguments in file order, `optionally ` before each optional one, joined by `; `. An empty whitelist
+reads "This tool runs without approval when called with no arguments."
+
+**Tests:** the exemption rows of §4 in `cases.py`; one config test per load error; the floor and the `re2.error`
+test; `fits` unit tests over values, types and the key set; the Pending words.
