@@ -157,12 +157,13 @@ async def test_the_same_rule_with_a_tool_that_does_not_match_does_not_refuse_thr
 
 # ---- name matchers and argument exemptions ----
 
+# An exempting rule is agent-neutral (the configuration refuses `principal` on it), so the fixture leaves it out.
 DEPLOY_RULES = RulesView(
-    rules=(
-        rule(names("release-bot", "ci-runner"), names("builds"), names("deploy"), LIGHT, exemptions=DEPLOY_EXEMPTIONS),
-    ),
+    rules=(rule("*", names("builds"), names("deploy"), LIGHT, exemptions=DEPLOY_EXEMPTIONS),),
     default=STRICT,
 )
+# Principal lists are matched on ordinary rules only.
+PRINCIPAL_RULES = RulesView(rules=(rule(names("release-bot", "ci-runner"), "*", "*", None),), default=STRICT)
 
 
 def _call(principal: str, tool: str, arguments: Mapping[str, object]) -> PolicyInput:
@@ -186,12 +187,21 @@ async def test_a_call_fitting_no_whitelist_requires_approval_and_carries_the_whi
 
 
 @pytest.mark.parametrize(
-    ("principal", "tool"),
-    [("agent-1", "deploy"), ("ci-runner", "deploy2"), ("CI-runner", "deploy"), ("ci-*", "deploy")],
-    ids=["principal outside the list", "tool outside the list", "a name in another case", "a glob is a name"],
+    "tool", ["deploy2", "Deploy", "deplo*"], ids=["tool outside the list", "a name in another case", "a glob is a name"]
 )
-async def test_a_rule_naming_lists_matches_only_those_exact_names(principal: str, tool: str) -> None:
-    assert await RulesFilePolicy(DEPLOY_RULES).decide(_call(principal, tool, {"mode": "dry-run"})) == Require(STRICT)
+async def test_a_rule_naming_tool_lists_matches_only_those_exact_names(tool: str) -> None:
+    assert await RulesFilePolicy(DEPLOY_RULES).decide(_call("agent-1", tool, {"mode": "dry-run"})) == Require(STRICT)
+
+
+@pytest.mark.parametrize(
+    "principal",
+    ["agent-1", "CI-runner", "ci-*"],
+    ids=["principal outside the list", "a name in another case", "a glob is a name"],
+)
+async def test_a_rule_naming_principal_lists_matches_only_those_exact_names(principal: str) -> None:
+    policy = RulesFilePolicy(PRINCIPAL_RULES)
+    assert await policy.decide(_call(principal, "deploy", {})) == Require(STRICT)
+    assert await policy.decide(_call("ci-runner", "deploy", {})) == NoApproval()
 
 
 async def test_a_listed_name_holding_glob_characters_matches_only_itself() -> None:

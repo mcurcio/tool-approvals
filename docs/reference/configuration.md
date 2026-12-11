@@ -491,7 +491,7 @@ Besides each value's grammar and the unknown-key and duplicate-key refusals:
 - Each exempt argument: exactly one of `values` and `regex` (`give exactly one of values and regex`); `values` not
   empty, only strings, integers and booleans, none listed twice (`a value is listed twice`) and no string holding
   NUL (`a string holds NUL`); no name empty or padded with whitespace (`an argument name is empty or padded`), and
-  no two names in one whitelist equal under the key fold (`<a> and <b> are the same name under the key fold`).
+  no two names in one whitelist equal under the key fold (`'<a>' and '<b>' are the same name under the key fold`).
 - `gate.ext_authz` needs Envoy's types installed (the `envoy` extra; the image carries it).
 - `channels`: no name twice; at most one `web_push`; a webhook `url` an absolute http or https URL; every
   `push_origins` entry an https origin; `vapid_subject` a `mailto:` or `https:` URI; with any channel,
