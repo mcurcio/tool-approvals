@@ -6,18 +6,24 @@ needs `requirements`.
 """
 
 import importlib.util
+import itertools
 from collections import Counter
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Final
 
 from tool_approvals.config import channel_checks
+from tool_approvals.config.patterns import PatternError, compile_pattern, refuse_match_anything
 from tool_approvals.config.sections import (
     GATEWAY_ADAPTERS,
     NO_APPROVAL,
     BearerCredential,
     ClientCertCredential,
+    Exemption,
     Listener,
+    RegexName,
+    Rule,
 )
+from tool_approvals.config.views import exemption_view, name_matcher
 from tool_approvals.kernel.methods import CALLER_METHODS, OPERATOR_METHODS, SURFACE_METHODS, Method
 from tool_approvals.kernel.names import AssuranceName
 from tool_approvals.kernel.requirements import meets_floor
@@ -230,6 +236,7 @@ def _gate(cfg: "ConfigFile") -> Iterator[str]:
         if name != NO_APPROVAL and name not in known:
             yield f"{where}: unknown requirement {name!r}"
     yield from _rule_attributes(cfg)
+    yield from _exemptions(cfg)
 
 
 def _installed(module: str) -> bool:
@@ -255,6 +262,91 @@ def _rule_attributes(cfg: "ConfigFile") -> Iterator[str]:
                     yield f"{where}: not mapped by gate.{mapping}.attributes"
             if gate.check_api is None and not any(name in names for names in mapped.values()):
                 yield f"{where}: no enabled mapping supplies it"
+
+
+# The keys an exempting rule must name as a list or a regex, never a glob.
+_EXEMPTING_KEYS: Final = ("principal", "server", "tool")
+
+
+def _exemptions(cfg: "ConfigFile") -> Iterator[str]:
+    """Each rule with `no_approval_when` can take effect and says exactly whom and what it exempts: it requires
+    approval, its server is not the wait route (decided before policy), it names principal, server and tool as a
+    list or a regex that clears the match-anything floor, no earlier rule provably decides every call it names, and
+    its whitelists are distinct, each argument regex clearing the floor too."""
+    gate = cfg.gate
+    if gate is None:
+        return
+    rules = gate.policy.rules
+    for index, rule in enumerate(rules):
+        if rule.no_approval_when is None:
+            continue
+        where = f"gate.policy.rules[{index}]"
+        if rule.require == NO_APPROVAL:
+            yield f"{where}.no_approval_when: an exemption needs a rule that requires approval"
+        if cfg.wait_route is not None and name_matcher(rule.server).matches(cfg.wait_route.server):
+            yield f"{where}.no_approval_when: the rule's server matches the wait route, which is decided before policy"
+        for key in _EXEMPTING_KEYS:
+            match getattr(rule, key):
+                case str():
+                    yield f"{where}.{key}: an exempting rule names this as a list or a regex, not a glob"
+                case RegexName(regex=source):
+                    yield from _floor(f"{where}.{key}.regex", source)
+        yield from _shadowed(where, rules[:index], rule)
+        yield from _whitelists(where, rule.no_approval_when)
+
+
+def _floor(where: str, source: str) -> Iterator[str]:
+    try:
+        refuse_match_anything(compile_pattern(source))
+    except PatternError as refused:
+        yield f"{where}: {refused.problem}"
+
+
+def _shadowed(where: str, earlier: tuple[Rule, ...], rule: Rule) -> Iterator[str]:
+    """When the rule names its principal, server and tool as lists, and every listed triple is matched by an
+    earlier rule with no attributes, first match wins there and the exemptions never apply. A regex, or an earlier
+    rule with attributes, is not judged."""
+    lists = [getattr(rule, key) for key in _EXEMPTING_KEYS]
+    if not all(isinstance(names, tuple) for names in lists):
+        return
+    deciders = [
+        (name_matcher(other.principal), name_matcher(other.server), name_matcher(other.tool), index)
+        for index, other in enumerate(earlier)
+        if not other.attributes
+    ]
+    deciding: set[int] = set()
+    for principal, server, tool in itertools.product(*lists):
+        first = next(
+            (index for p, s, t, index in deciders if p.matches(principal) and s.matches(server) and t.matches(tool)),
+            None,
+        )
+        if first is None:
+            return
+        deciding.add(first)
+    named = ", ".join(f"rules[{index}]" for index in sorted(deciding))
+    verb = "decides" if len(deciding) == 1 else "decide"
+    yield f"{where}.no_approval_when: {named} {verb} every call this rule names, so its exemptions never apply"
+
+
+def _whitelists(where: str, exemptions: tuple[Exemption, ...]) -> Iterator[str]:
+    seen: list[object] = []
+    for index, exemption in enumerate(exemptions):
+        at = f"{where}.no_approval_when[{index}]"
+        for name, argument in exemption.arguments.items():
+            if argument.regex is not None:
+                yield from _floor(f"{at}.arguments.{name}.regex", argument.regex)
+        whitelist = _same_meaning(exemption)
+        if whitelist in seen:
+            yield f"{at}: the same whitelist as no_approval_when[{seen.index(whitelist)}]"
+        seen.append(whitelist)
+
+
+def _same_meaning(exemption: Exemption) -> object:
+    """What a whitelist accepts, independent of the order its arguments and values are written in."""
+    return {
+        name: (frozenset(spec.values), spec.pattern, spec.optional)
+        for name, spec in exemption_view(exemption).whitelist.arguments.items()
+    }
 
 
 def _approvals(cfg: "ConfigFile") -> Iterator[str]:

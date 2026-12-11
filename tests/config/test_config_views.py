@@ -9,8 +9,10 @@ from ruamel.yaml import YAML
 
 from tool_approvals.config.file import load
 from tool_approvals.config.views import (
+    ExemptionView,
     ExtAuthzAttributeView,
     ListenerView,
+    NameMatcher,
     RuleView,
     TlsView,
     WaitRouteView,
@@ -24,6 +26,7 @@ from tool_approvals.config.views import (
 from tool_approvals.kernel.methods import Method
 from tool_approvals.kernel.names import AssuranceName, RequirementName, ServerName, SurfaceName
 from tool_approvals.kernel.requirements import Floor, GroupRef, Requirement, SurfaceRule
+from tool_approvals.kernel.whitelists import ArgumentSpec, Value, ValueKind, Whitelist
 
 EXAMPLE = Path(__file__).parents[2] / "examples" / "config.yaml"
 SESSION_KEY = b"s" * 32
@@ -50,6 +53,68 @@ def _write(tmp_path: Path, document: Any) -> Path:
     return path
 
 
+def _glob(pattern: str) -> NameMatcher:
+    return NameMatcher(pattern, None, None)
+
+
+# The configuration reference's exempting rule: deploy on builds, by two principals, unasked in two forms.
+_EXEMPTING_RULE: Any = {
+    "principal": ["release-bot", "ci-runner"],
+    "server": {"regex": "builds|builds-eu"},
+    "tool": ["deploy"],
+    "require": "reviewed",
+    "no_approval_when": [
+        {
+            "arguments": {
+                "mode": {"values": ["dry-run", "plan"]},
+                "target": {"regex": "[a-z][a-z0-9-]{0,62}", "optional": True},
+                "verbose": {"values": [True, False, 3], "optional": True},
+            }
+        },
+        {"arguments": {}},
+    ],
+}
+
+
+def test_an_exempting_rule_reaches_the_gate_as_matchers_and_whitelists(tmp_path: Path) -> None:
+    document = _example()
+    document["gate"]["policy"]["rules"] = [_EXEMPTING_RULE]
+    (rule,) = gate_view(load(_write(tmp_path, document)), {"GATE_APPROVALS_BEARER": "b"}).policy.rules
+    assert rule.principal == NameMatcher(None, frozenset({"release-bot", "ci-runner"}), None)
+    assert rule.server.regex is not None
+    assert rule.server.regex.source == "builds|builds-eu"
+    assert [rule.server.matches(name) for name in ("builds", "builds-eu", "builds-e", "xbuilds")] == [
+        True,
+        True,
+        False,
+        False,
+    ]
+    assert rule.tool.matches("deploy")
+    assert not rule.tool.matches("deploy2")
+    first, empty = rule.exemptions
+    assert list(first.whitelist.arguments) == ["mode", "target", "verbose"]  # file order
+    assert first.whitelist.arguments["mode"] == ArgumentSpec(
+        (Value(ValueKind.STR, "dry-run"), Value(ValueKind.STR, "plan")), None, optional=False
+    )
+    assert first.whitelist.arguments["target"] == ArgumentSpec((), "[a-z][a-z0-9-]{0,62}", optional=True)
+    # YAML is read with strict types: true stays a boolean and 3 an integer, never collapsed into one another.
+    assert first.whitelist.arguments["verbose"].values == (
+        Value(ValueKind.BOOL, True),
+        Value(ValueKind.BOOL, False),
+        Value(ValueKind.INT, 3),
+    )
+    assert list(first.patterns) == ["target"]
+    assert first.patterns["target"].matches("web-1")
+    assert empty == ExemptionView(Whitelist({}), {})
+
+
+def test_a_name_matcher_is_exactly_one_form() -> None:
+    with pytest.raises(ValueError, match="exactly one"):
+        NameMatcher("*", frozenset({"a"}), None)
+    with pytest.raises(ValueError, match="exactly one"):
+        NameMatcher(None, None, None)
+
+
 def test_the_gate_view_mirrors_its_sections() -> None:
     view = gate_view(load(EXAMPLE), {"GATE_APPROVALS_BEARER": "gate-bearer"})
     assert view.health == ListenerView("0.0.0.0", 8081, None)  # noqa: S104 - a listen address, not a bind-all bug
@@ -74,9 +139,9 @@ def test_the_gate_view_mirrors_its_sections() -> None:
         "zone": ExtAuthzAttributeView(None, "zone"),
     }
     assert view.policy.rules == (
-        RuleView("*", "files", "delete_*", RequirementName("reviewed"), {}),
-        RuleView("*", "billing", "*", RequirementName("reviewed"), {"tenant": "blue"}),
-        RuleView("ci-*", "*", "*", None, {}),
+        RuleView(_glob("*"), _glob("files"), _glob("delete_*"), RequirementName("reviewed"), {}, ()),
+        RuleView(_glob("*"), _glob("billing"), _glob("*"), RequirementName("reviewed"), {"tenant": "blue"}, ()),
+        RuleView(_glob("ci-*"), _glob("*"), _glob("*"), None, {}, ()),
     )
     assert view.policy.default is None
     assert view.requirements == {RequirementName("reviewed")}
@@ -209,7 +274,7 @@ def test_defaults_fill_what_the_file_leaves_out(tmp_path: Path) -> None:
     assert view.ext_mcp.hook_timeout == timedelta(seconds=10)
     assert view.ext_authz is not None
     assert view.ext_authz.server_key == "server"
-    assert view.policy.rules == (RuleView("*", "*", "*", RequirementName("reviewed"), {}),)
+    assert view.policy.rules == (RuleView(_glob("*"), _glob("*"), _glob("*"), RequirementName("reviewed"), {}, ()),)
     assert view.ext_mcp.attributes == {}
 
 

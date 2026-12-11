@@ -3,6 +3,7 @@
 params bytes (a declaring call's cut ones)."""
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
@@ -26,7 +27,7 @@ from tests.gate.harness import (
     tools_call,
 )
 from tests.gate.v1_client import from_json, read_verdict
-from tool_approvals.gate.core.check import Pass
+from tool_approvals.gate.core.check import CheckVerdict, Pass, Pending
 from tool_approvals.gate.core.wording import agent_text
 
 
@@ -35,10 +36,15 @@ def tls(tmp_path: Path) -> TlsFiles:
     return tls_files(tmp_path, ["localhost"])
 
 
+def _on_the_wire(verdict: CheckVerdict) -> CheckVerdict:
+    """What a Check API caller reads back: a Pending's exempt forms reach it only in the agent text."""
+    return replace(verdict, exemptions=()) if isinstance(verdict, Pending) else verdict
+
+
 async def _over_check_grpc(gate: Gate, case: Case, replaces_params: bool) -> None:
     response = await check_grpc(gate, check_request(case.params, replaces_params=replaces_params))
     verdict = expected(case, replaces_params=replaces_params)
-    assert read_verdict(response) == verdict
+    assert read_verdict(response) == _on_the_wire(verdict)
     assert response.agent_text == agent_text(verdict, WAIT_TOOL)
 
 
@@ -48,7 +54,7 @@ async def _over_check_json(gate: Gate, case: Case, replaces_params: bool) -> Non
     assert reply.headers["content-type"] == "application/json"
     response = from_json(reply.text)
     verdict = expected(case, replaces_params=replaces_params)
-    assert read_verdict(response) == verdict
+    assert read_verdict(response) == _on_the_wire(verdict)
     assert response.agent_text == agent_text(verdict, WAIT_TOOL)
 
 

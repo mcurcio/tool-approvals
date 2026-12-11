@@ -21,18 +21,22 @@ from tests.fixtures.certs import TlsFiles
 from tests.fixtures.ports import free_port
 from tests.fixtures.scripted_requests import Script, scripted_requests
 from tool_approvals.auth.registry import issue_bearer
+from tool_approvals.config.sections import Exemption
 from tool_approvals.config.views import (
     CheckApiView,
+    ExemptionView,
     ExtAuthzAttributeView,
     ExtAuthzView,
     ExtMcpView,
     GateView,
     ListenerView,
+    NameMatcher,
     RegistryEntryView,
     RulesView,
     RuleView,
     TlsView,
     WaitRouteView,
+    exemption_view,
 )
 from tool_approvals.contract.agentgateway import ext_mcp_pb2, ext_mcp_pb2_grpc
 from tool_approvals.contract.check.v1 import check_pb2, check_pb2_grpc
@@ -58,14 +62,52 @@ ZONE_KEY: Final = "zone"  # a context_extensions entry every ext_authz request c
 ZONE: Final = "eu-1"
 
 
-def rule(principal: str, server: str, tool: str, require: RequirementName | None, **attributes: str) -> RuleView:
-    """A policy rule; `attributes`: gateway attribute name → pattern."""
-    return RuleView(principal, server, tool, require, MappingProxyType(attributes))
+def names(*listed: str) -> NameMatcher:
+    """A name matcher holding exact names."""
+    return NameMatcher(None, frozenset(listed), None)
 
 
-# read_* runs without a yes; ghost_* names a requirement nobody configured; everything else needs `reviewed`.
+def _matcher(field: str | NameMatcher) -> NameMatcher:
+    return NameMatcher(field, None, None) if isinstance(field, str) else field
+
+
+def rule(
+    principal: str | NameMatcher,
+    server: str | NameMatcher,
+    tool: str | NameMatcher,
+    require: RequirementName | None,
+    *,
+    exemptions: tuple[ExemptionView, ...] = (),
+    **attributes: str,
+) -> RuleView:
+    """A policy rule; a string matcher is a glob; `attributes`: gateway attribute name → pattern."""
+    return RuleView(
+        _matcher(principal), _matcher(server), _matcher(tool), require, MappingProxyType(attributes), exemptions
+    )
+
+
+# The two whitelists of the configuration reference's example, read through the configuration's own grammar.
+_DEPLOY_ENTRIES: Final[tuple[dict[str, Any], ...]] = (
+    {
+        "arguments": {
+            "mode": {"values": ["dry-run", "plan"]},
+            "target": {"regex": "[a-z][a-z0-9-]{0,62}", "optional": True},
+            "verbose": {"values": [True, False], "optional": True},
+        }
+    },
+    {"arguments": {}},
+)
+DEPLOY_EXEMPTIONS: Final = tuple(exemption_view(Exemption.model_validate(entry)) for entry in _DEPLOY_ENTRIES)
+DEPLOY_WHITELISTS: Final = tuple(exemption.whitelist for exemption in DEPLOY_EXEMPTIONS)
+
+# read_* runs without a yes; ghost_* names a requirement nobody configured; deploy, by this principal on this server,
+# runs without a yes in the forms its whitelists name; everything else needs `reviewed`.
 POLICY: Final = RulesView(
-    rules=(rule("*", "*", "read_*", None), rule("*", "*", "ghost_*", GHOST)),
+    rules=(
+        rule("*", "*", "read_*", None),
+        rule("*", "*", "ghost_*", GHOST),
+        rule(names(PRINCIPAL, "release-bot"), names(SERVER), names("deploy"), REVIEWED, exemptions=DEPLOY_EXEMPTIONS),
+    ),
     default=REVIEWED,
 )
 

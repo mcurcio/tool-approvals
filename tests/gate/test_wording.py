@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from tests.gate.harness import DEPLOY_WHITELISTS
 from tool_approvals.gate.core.check import CheckVerdict, Pass, Pending, Unavailable
 from tool_approvals.gate.core.wording import agent_text
 from tool_approvals.kernel.calls import RejectReason
@@ -67,3 +68,16 @@ def test_a_task_rejection_names_both_causes_and_the_way_out() -> None:
         "gateway cannot remove the declaration. Make the call again without a `task` member and without declaring "
         "the Tasks extension."
     )
+
+
+def test_pending_names_each_exempt_form_of_the_deciding_rule() -> None:
+    text = agent_text(Pending(Ticket("t"), DEPLOY_WHITELISTS), TOOL)
+    assert text == (
+        agent_text(Pending(Ticket("t")), TOOL) + " This tool runs without approval when called with only: `mode` one "
+        'of "dry-run", "plan"; optionally `target` matching `[a-z][a-z0-9-]{0,62}`; optionally `verbose` one of '
+        "true, false. This tool runs without approval when called with no arguments."
+    )
+
+
+def test_pending_without_exemptions_is_unchanged() -> None:
+    assert agent_text(Pending(Ticket("t"), ()), TOOL) == agent_text(Pending(Ticket("t")), TOOL)

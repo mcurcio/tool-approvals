@@ -6,12 +6,13 @@ import binascii
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
+from fnmatch import fnmatchcase
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from tool_approvals.config.errors import ConfigError
-from tool_approvals.config.file import ConfigFile
+from tool_approvals.config.patterns import FullMatch, compile_pattern
 from tool_approvals.config.sections import (
     DEFAULT_WEB_APP_NAME,
     NO_APPROVAL,
@@ -20,10 +21,13 @@ from tool_approvals.config.sections import (
     Channel,
     ClientCertCredential,
     Database,
+    Exemption,
     FloorSection,
     Gate,
     Level,
     Listener,
+    NameMatcherField,
+    RegexName,
     RegistryEntry,
     RegistryKind,
     RequirementSection,
@@ -38,6 +42,10 @@ from tool_approvals.config.sections import (
 from tool_approvals.kernel.methods import Method
 from tool_approvals.kernel.names import CallerName, RequirementName, ServerName, SurfaceName
 from tool_approvals.kernel.requirements import AssuranceScale, Floor, Requirement, SurfaceRule
+from tool_approvals.kernel.whitelists import ArgumentSpec, Whitelist, value_of
+
+if TYPE_CHECKING:  # config.file imports config.checks, which imports this module
+    from tool_approvals.config.file import ConfigFile
 
 MIN_DESK_KEY_BYTES: Final = 32
 WHSEC_PREFIX: Final = "whsec_"
@@ -85,12 +93,43 @@ class WaitRouteView:
 
 
 @dataclass(frozen=True, slots=True)
+class NameMatcher:
+    """What a rule's principal, server or tool matches: a glob, a set of exact names, or an RE2 pattern matched in
+    full. Exactly one of the three is set (refused at construction otherwise)."""
+
+    glob: str | None
+    names: frozenset[str] | None
+    regex: FullMatch | None  # exactly one of the three is set
+
+    def __post_init__(self) -> None:
+        if sum(form is not None for form in (self.glob, self.names, self.regex)) != 1:
+            raise ValueError("a name matcher is exactly one of a glob, names or a regex")
+
+    def matches(self, name: str) -> bool:
+        """glob: fnmatchcase, case-sensitive, as before; names: one of them exactly; regex: a full match."""
+        if self.glob is not None:
+            return fnmatchcase(name, self.glob)
+        if self.names is not None:
+            return name in self.names
+        return self.regex is not None and self.regex.matches(name)  # the one form left (__post_init__)
+
+
+@dataclass(frozen=True, slots=True)
+class ExemptionView:
+    """One argument whitelist of an exempting rule, with its patterns compiled."""
+
+    whitelist: Whitelist
+    patterns: Mapping[str, FullMatch]  # argument name → compiled pattern, for each argument with one
+
+
+@dataclass(frozen=True, slots=True)
 class RuleView:
-    principal: str  # fnmatch patterns, matched case-sensitively
-    server: str
-    tool: str
+    principal: NameMatcher
+    server: NameMatcher
+    tool: NameMatcher
     require: RequirementName | None  # None: no approval needed
     attributes: Mapping[str, str]  # gateway attribute name → fnmatch pattern, matched case-sensitively
+    exemptions: tuple[ExemptionView, ...]  # () unless `no_approval_when`
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,7 +304,7 @@ class MigrateView:
     database: DatabaseView
 
 
-def gate_view(cfg: ConfigFile, env: Mapping[str, str]) -> GateView:
+def gate_view(cfg: "ConfigFile", env: Mapping[str, str]) -> GateView:
     """The gate's view; resolves only the gate's secrets from files and `env`. Raises ConfigError listing every
     problem (a missing section, an unresolvable secret)."""
     match cfg.gate, cfg.wait_route, cfg.registry, cfg.requirements:
@@ -316,11 +355,12 @@ def gate_view(cfg: ConfigFile, env: Mapping[str, str]) -> GateView:
         policy=RulesView(
             rules=tuple(
                 RuleView(
-                    rule.principal,
-                    rule.server,
-                    rule.tool,
+                    name_matcher(rule.principal),
+                    name_matcher(rule.server),
+                    name_matcher(rule.tool),
                     _required(rule.require),
                     MappingProxyType(dict(rule.attributes)),
+                    tuple(exemption_view(exemption) for exemption in rule.no_approval_when or ()),
                 )
                 for rule in gate.policy.rules
             ),
@@ -332,7 +372,7 @@ def gate_view(cfg: ConfigFile, env: Mapping[str, str]) -> GateView:
     )
 
 
-def wait_view(cfg: ConfigFile, env: Mapping[str, str]) -> WaitView:
+def wait_view(cfg: "ConfigFile", env: Mapping[str, str]) -> WaitView:
     """The wait server's view; resolves only its secrets. Raises ConfigError."""
     match cfg.wait, cfg.wait_route, cfg.registry:
         case Wait() as wait, WaitRoute() as route, tuple() as registry:
@@ -356,7 +396,7 @@ def wait_view(cfg: ConfigFile, env: Mapping[str, str]) -> WaitView:
     )
 
 
-def approvals_view(cfg: ConfigFile, env: Mapping[str, str]) -> ApprovalsView:
+def approvals_view(cfg: "ConfigFile", env: Mapping[str, str]) -> ApprovalsView:
     """Approvals' view; resolves only its secrets, and refuses a desk key under 32 bytes. Raises ConfigError."""
     match cfg.approvals, cfg.assurance, cfg.floor, cfg.requirements, cfg.surfaces, cfg.registry:
         case (
@@ -418,7 +458,7 @@ def approvals_view(cfg: ConfigFile, env: Mapping[str, str]) -> ApprovalsView:
     )
 
 
-def migrate_view(cfg: ConfigFile, env: Mapping[str, str]) -> MigrateView:
+def migrate_view(cfg: "ConfigFile", env: Mapping[str, str]) -> MigrateView:
     """`approvals migrate`'s view: approvals.database only. Raises ConfigError."""
     match cfg.approvals:
         case Approvals() as approvals:
@@ -431,7 +471,7 @@ def migrate_view(cfg: ConfigFile, env: Mapping[str, str]) -> MigrateView:
     return MigrateView(database)
 
 
-def _missing(command: str, cfg: ConfigFile, *sections: str) -> ConfigError:
+def _missing(command: str, cfg: "ConfigFile", *sections: str) -> ConfigError:
     absent = [name for name in sections if getattr(cfg, name) is None]
     return ConfigError([f"the {command} command needs the {name!r} section" for name in absent])
 
@@ -562,6 +602,28 @@ def _listener(listener: Listener) -> ListenerView:
 
 def _optional_listener(listener: Listener | None) -> ListenerView | None:
     return None if listener is None else _listener(listener)
+
+
+def name_matcher(field: NameMatcherField) -> NameMatcher:
+    """A rule's principal, server or tool as its matcher: a string is a glob, a tuple exact names, `{regex: ...}`
+    a compiled full match."""
+    if isinstance(field, str):
+        return NameMatcher(field, None, None)
+    if isinstance(field, RegexName):
+        return NameMatcher(None, None, compile_pattern(field.regex))
+    return NameMatcher(None, frozenset(field), None)
+
+
+def exemption_view(exemption: Exemption) -> ExemptionView:
+    """One `no_approval_when` entry as its whitelist, in file order, with each argument's pattern compiled."""
+    specs: dict[str, ArgumentSpec] = {}
+    patterns: dict[str, FullMatch] = {}
+    for name, argument in exemption.arguments.items():
+        values = tuple(value for value in map(value_of, argument.values or ()) if value is not None)
+        specs[name] = ArgumentSpec(values, argument.regex, argument.optional)
+        if argument.regex is not None:
+            patterns[name] = compile_pattern(argument.regex)
+    return ExemptionView(Whitelist(MappingProxyType(specs)), MappingProxyType(patterns))
 
 
 def _required(name: str) -> RequirementName | None:

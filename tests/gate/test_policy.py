@@ -9,8 +9,9 @@ from types import MappingProxyType
 import pytest
 
 from tests.gate.cases import FREE, GATED
-from tests.gate.harness import PRINCIPAL, ROUTE, SERVER, rule
-from tool_approvals.config.views import RulesView
+from tests.gate.harness import DEPLOY_EXEMPTIONS, DEPLOY_WHITELISTS, PRINCIPAL, ROUTE, SERVER, names, rule
+from tool_approvals.config.patterns import compile_pattern
+from tool_approvals.config.views import NameMatcher, RulesView
 from tool_approvals.gate.core.check import CheckCore, Pass, Unavailable
 from tool_approvals.gate.core.ports import GatewayContext, NoApproval, PolicyInput, PolicyVerdict, Require
 from tool_approvals.gate.policy.rules_file import MissingAttribute, RulesFilePolicy
@@ -152,3 +153,59 @@ async def test_the_same_rule_with_a_tool_that_does_not_match_does_not_refuse_thr
     requests = _NoApprovals()
     context = GatewayContext(PRINCIPAL, SERVER, MappingProxyType({}), None, replaces_params=False)
     assert await _core(RulesView(TENANTED.rules, default=None), requests).check(context, FREE) == Pass()
+
+
+# ---- name matchers and argument exemptions ----
+
+DEPLOY_RULES = RulesView(
+    rules=(
+        rule(names("release-bot", "ci-runner"), names("builds"), names("deploy"), LIGHT, exemptions=DEPLOY_EXEMPTIONS),
+    ),
+    default=STRICT,
+)
+
+
+def _call(principal: str, tool: str, arguments: Mapping[str, object]) -> PolicyInput:
+    return PolicyInput(
+        Principal(principal),
+        ServerName("builds"),
+        ToolName(tool),
+        MappingProxyType(dict(arguments)),
+        MappingProxyType({}),
+    )
+
+
+@pytest.mark.parametrize("arguments", [{"mode": "dry-run"}, {"mode": "plan", "target": "web-1"}, {}])
+async def test_a_call_fitting_a_whitelist_runs_without_approval(arguments: Mapping[str, object]) -> None:
+    assert await RulesFilePolicy(DEPLOY_RULES).decide(_call("ci-runner", "deploy", arguments)) == NoApproval()
+
+
+async def test_a_call_fitting_no_whitelist_requires_approval_and_carries_the_whitelists() -> None:
+    verdict = await RulesFilePolicy(DEPLOY_RULES).decide(_call("ci-runner", "deploy", {"mode": "apply"}))
+    assert verdict == Require(LIGHT, DEPLOY_WHITELISTS)
+
+
+@pytest.mark.parametrize(
+    ("principal", "tool"),
+    [("agent-1", "deploy"), ("ci-runner", "deploy2"), ("CI-runner", "deploy"), ("ci-*", "deploy")],
+    ids=["principal outside the list", "tool outside the list", "a name in another case", "a glob is a name"],
+)
+async def test_a_rule_naming_lists_matches_only_those_exact_names(principal: str, tool: str) -> None:
+    assert await RulesFilePolicy(DEPLOY_RULES).decide(_call(principal, tool, {"mode": "dry-run"})) == Require(STRICT)
+
+
+async def test_a_regex_name_matcher_matches_in_full() -> None:
+    rules = RulesView(
+        rules=(rule(NameMatcher(None, None, compile_pattern("ci-[0-9]+")), "*", "*", None),), default=STRICT
+    )
+    policy = RulesFilePolicy(rules)
+    assert await policy.decide(_input("ci-12", "files", "x")) == NoApproval()
+    assert await policy.decide(_input("ci-12x", "files", "x")) == Require(STRICT)
+    assert await policy.decide(_input("xci-12", "files", "x")) == Require(STRICT)
+
+
+async def test_the_default_carries_no_whitelists() -> None:
+    verdict = await RulesFilePolicy(DEPLOY_RULES).decide(_call("ci-runner", "build", {}))
+    assert verdict == Require(STRICT)
+    assert isinstance(verdict, Require)
+    assert verdict.exemptions == ()

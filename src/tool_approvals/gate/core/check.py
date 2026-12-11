@@ -19,6 +19,7 @@ from tool_approvals.kernel.requests import (
     UnknownRequirement,
 )
 from tool_approvals.kernel.timeouts import Stopped, TimedOut, Timeouts
+from tool_approvals.kernel.whitelists import Whitelist
 
 _log: Final = logging.getLogger(__name__)
 
@@ -43,9 +44,11 @@ class Pass:
 
 @dataclass(frozen=True, slots=True)
 class Pending:
-    """A person must answer first; the agent waits on `ticket`."""
+    """A person must answer first; the agent waits on `ticket`. `exemptions`: the deciding rule's argument
+    whitelists (`Require.exemptions`), which the agent is told so it can choose an exempt form itself."""
 
     ticket: Ticket
+    exemptions: tuple[Whitelist, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,10 +96,10 @@ class CheckCore:
         (TASK_REQUESTED), before policy; through one that can, it is decided as if the declaration were absent:
         Approvals gets the cut params, and every Pass names them (`Pass.params`). Then policy NoApproval → Pass;
         policy naming a requirement outside `known`, or raising → Unavailable; else claim (Claimed → Pass), then
-        request (Ticketed → Pending). Approvals answering UnknownRequirement (configuration drift),
-        RequestsUnavailable, or the limit passing → Unavailable. The whole check runs within `budget`, or within
-        the gateway's deadline less REPLY_RESERVE when that is sooner; no time left at all → Unavailable without
-        asking policy or Approvals."""
+        request (Ticketed → Pending, carrying the policy's `Require.exemptions`). Approvals answering
+        UnknownRequirement (configuration drift), RequestsUnavailable, or the limit passing → Unavailable. The
+        whole check runs within `budget`, or within the gateway's deadline less REPLY_RESERVE when that is sooner;
+        no time left at all → Unavailable without asking policy or Approvals."""
         if not is_principal(context.principal):
             context = replace(context, principal=Principal(""))  # no principal, which parse_call rejects
         if self._on_wait_route(context.principal, context.server):
@@ -142,9 +145,9 @@ class CheckCore:
         match verdict:
             case NoApproval():
                 return Pass(params=forwarded)
-            case Require(requirement) if requirement in self._known:
+            case Require(requirement, exemptions) if requirement in self._known:
                 ref = CallRef(context.principal, context.server, received if forwarded is None else forwarded)
-                return await self._claim_or_request(ref, requirement, forwarded)
+                return await self._claim_or_request(ref, requirement, forwarded, exemptions)
             case Require(requirement):
                 _log.warning("check refused: the policy named the unknown requirement %r", requirement)
                 return Unavailable()
@@ -152,7 +155,7 @@ class CheckCore:
                 assert_never(verdict)
 
     async def _claim_or_request(
-        self, ref: CallRef, requirement: RequirementName, forwarded: bytes | None
+        self, ref: CallRef, requirement: RequirementName, forwarded: bytes | None, exemptions: tuple[Whitelist, ...]
     ) -> CheckVerdict:
         claimed = await self._requests.claim(ref, requirement)
         match claimed:
@@ -169,7 +172,7 @@ class CheckCore:
         requested = await self._requests.request(ref, requirement)
         match requested:
             case Ticketed(ticket):
-                return Pending(ticket)
+                return Pending(ticket, exemptions)
             case Refused() | Rejected() | QueueFull():
                 return requested
             case UnknownRequirement():

@@ -7,6 +7,7 @@ from typing import Protocol
 
 from tool_approvals.kernel.names import Principal, RequirementName, ServerName, ToolName
 from tool_approvals.kernel.requests import CallRef, ClaimResult, RequestResult
+from tool_approvals.kernel.whitelists import Whitelist
 
 
 class GateRequests(Protocol):
@@ -50,7 +51,11 @@ class NoApproval:
 
 @dataclass(frozen=True, slots=True)
 class Require:
+    """The call needs a yes under `requirement`. `exemptions`: the argument whitelists of the rule that decided,
+    any one of which would have let the call run without approval; empty for a policy that sets none."""
+
     requirement: RequirementName
+    exemptions: tuple[Whitelist, ...] = ()
 
 
 type PolicyVerdict = NoApproval | Require

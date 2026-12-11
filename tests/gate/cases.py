@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Final
 
-from tests.gate.harness import PRINCIPAL, REVIEWED, SERVER
+from tests.gate.harness import DEPLOY_WHITELISTS, PRINCIPAL, REVIEWED, SERVER
 from tool_approvals.gate.core.check import CheckVerdict, Pass, Pending, Unavailable
 from tool_approvals.kernel.calls import MAX_PARAMS_BYTES, RejectReason
 from tool_approvals.kernel.names import Ticket
@@ -23,6 +23,7 @@ from tool_approvals.kernel.requests import (
     Ticketed,
     UnknownRequirement,
 )
+from tool_approvals.kernel.whitelists import Whitelist
 
 # Odd spacing and a float spelled 1.50: only the exact bytes can reach Approvals unchanged.
 GATED: Final = b'{ "name" : "delete_file",  "arguments" : {"path": "/srv/a.txt", "n": 1.50} }'
@@ -77,6 +78,51 @@ def approvals_calls(case: Case, *, replaces_params: bool) -> list[tuple[str, obj
 
 
 _UNREPLACEABLE: Final = Rejected(RejectReason.TASK_REQUESTED)
+
+
+def _deploy(arguments: bytes | None, tool: bytes = b"deploy") -> bytes:
+    """A call to the exempting rule's tool with `arguments` (its exact JSON bytes), or with none."""
+    return b'{"name":"' + tool + b'"' + (b"" if arguments is None else b',"arguments":' + arguments) + b"}"
+
+
+def _exempted(name: str, arguments: bytes | None) -> "Case":
+    return Case(f"exempted: {name}", _deploy(arguments), Pass())
+
+
+def _not_exempted(name: str, params: bytes, whitelists: tuple[Whitelist, ...] = DEPLOY_WHITELISTS) -> "Case":
+    """A call the exempting rule does not exempt: it needs a yes, and the agent is told the exempt forms."""
+    return Case(
+        f"not exempted: {name}",
+        params,
+        Pending(TICKET, whitelists),
+        claim=(NotApproved(),),
+        request=(Ticketed(TICKET),),
+        asked=("claim", "request"),
+    )
+
+
+# Argument exemptions (the configuration reference's deploy example): a call that fits one whitelist exactly runs
+# unasked; any other needs a yes.
+EXEMPTION_CASES: Final = (
+    _exempted("mode listed", b'{"mode":"dry-run"}'),
+    _exempted("an optional regex argument", b'{"mode":"plan","target":"web-1"}'),
+    _exempted("an optional boolean", b'{"mode":"plan","verbose":false}'),
+    _exempted("no arguments, the empty whitelist", b"{}"),
+    _exempted("arguments left out", None),
+    _not_exempted("another case", _deploy(b'{"mode":"Dry-Run"}')),
+    _not_exempted("trailing space", _deploy(b'{"mode":"dry-run "}')),
+    _not_exempted("an array", _deploy(b'{"mode":["dry-run"]}')),
+    _not_exempted("a required argument missing", _deploy(b'{"target":"web"}')),
+    _not_exempted("an argument not named", _deploy(b'{"mode":"dry-run","force":true}')),
+    _not_exempted("a name in another case", _deploy(b'{"mode":"dry-run","MODE":"x"}')),
+    _not_exempted("a name that folds near another", _deploy('{"mode":"dry-run","\u017fode":"x"}'.encode())),
+    _not_exempted("a regex not matching in full", _deploy(b'{"mode":"plan","target":"Web 1"}')),
+    _not_exempted("a newline after a match", _deploy(b'{"mode":"plan","target":"web\\n"}')),
+    _not_exempted("a number for a regex", _deploy(b'{"mode":"plan","target":7}')),
+    _not_exempted("1 for true", _deploy(b'{"mode":"plan","verbose":1}')),
+    _not_exempted("null", _deploy(b'{"mode":null}')),
+    _not_exempted("a tool the rule does not list", _deploy(b'{"mode":"dry-run"}', b"deploy2"), ()),
+)
 
 
 CASES: Final = (
@@ -205,4 +251,5 @@ CASES: Final = (
         delay=timedelta(seconds=3),
         budget=timedelta(milliseconds=300),
     ),
+    *EXEMPTION_CASES,
 )
