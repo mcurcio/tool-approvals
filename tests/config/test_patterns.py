@@ -34,7 +34,20 @@ def test_a_pattern_setting_the_i_flag_is_refused(source: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "source", ["(?-i)k", "(?s-i:k)", r"\(?i\)", "[(?i)]+", r"\Q(?i)\E", "[[:alpha:](?i)]", "(?P<i>x)"]
+    "source",
+    [
+        "(?-i)k",
+        "(?s-i:k)",
+        r"\(?i\)",
+        "[(?i)]+",
+        r"\Q(?i)\E",
+        "[[:alpha:](?i)]",
+        "(?P<i>x)",
+        "[](?i)]",  # a leading `]` is a literal: the class runs on to the second one
+        "[^](?i)]",
+        r"[\](?i)]",  # an escaped `]` does not end the class
+        r"\Q(?i)",  # an unterminated \Q quotes to the end
+    ],
 )
 def test_i_as_literal_text_or_cleared_is_not_case_folding(source: str) -> None:
     compile_pattern(source)

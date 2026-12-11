@@ -125,17 +125,19 @@ service CheckService { rpc Check(CheckRequest) returns (CheckResponse); }   // a
 message CheckRequest {
   string principal = 1;                        // the gateway's authentication of the agent, never the call body
   string server = 2;                           // the gateway's route, never the call body
-  bytes params = 3;                            // the exact JSON-RPC params bytes the gateway will forward
+  bytes params = 3;                            // the exact JSON-RPC params bytes, forwarded unchanged except on pass_with_params
   map<string, string> gateway_attributes = 4;  // opaque values from the gateway's own metadata, for policy
+  bool replaces_params = 5;                    // the gateway can forward other params in their place (pass_with_params)
 }
 ```
 
 | Verdict | Meaning | The gateway |
 |---|---|---|
 | `pass` | No approval needed, or an approval for this exact call was just spent | Forwards the call unchanged |
+| `pass_with_params` | As `pass`, for a call that declared Tasks, sent only where the request set `replaces_params` | Forwards the call with `forward_params`, the params with the declaration cut out |
 | `pending` (ticket) | Approval requested | Refuses with `agent_text`: wait on the ticket, then repeat |
 | `refused` | A person said no; the no stands until the answer deadline ends | Refuses, quoting the comment |
-| `rejected` (reason) | The call breaks the call rules: malformed, too large, or it asks to run as a Task | Refuses |
+| `rejected` (reason) | The call breaks the call rules: malformed, too large, or it asks to run as a Task (or declares Tasks where the gateway cannot replace the params) | Refuses |
 | `queue_full` | The caller has too many approvals waiting | Refuses |
 | `unavailable` | A dependency failed or the time budget ran out | Refuses: **fail closed** |
 
@@ -213,7 +215,10 @@ The [system design](docs/design/system.md#design-rules), the
 A client that declares the [Tasks extension](https://modelcontextprotocol.io/seps/2663-tasks-extension) gets a
 **Wait Task** from `approval_wait` and polls `tasks/get` until the approval is decided; other clients get a held
 wait ([the wait tool](docs/reference/wait.md)). The gated call itself is not turned into a Task: behind a gateway, `tasks/*` follow-ups can skip the
-gateway's hook, so every call that declares Tasks is refused, gated or not, except the wait tool's. A later executor that returns the gated call as a
+gateway's hook, so a call that asks to run as a Task is refused. A call that only declares the extension has the
+declaration cut out where the gateway can forward replaced params (agentgateway, and a Check API caller that sets
+`replaces_params`), and is refused where it cannot (Envoy, and a Check API caller that does not). Neither applies to
+the wait tool's own calls. A later executor that returns the gated call as a
 Task has a reserved place in the contracts and needs no breaking change.
 
 ## Roadmap

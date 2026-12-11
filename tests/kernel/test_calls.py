@@ -49,7 +49,9 @@ tricky_strings = st.text() | st.builds(
     st.text(max_size=8),
     st.text(max_size=8),
 )
-metas = st.dictionaries(tricky_strings | st.just("arguments"), json_values | tricky_strings, max_size=4)
+# A NUL in a `_meta` key is MALFORMED (test_a_fold_variant_on_the_declaration_path_is_malformed).
+meta_keys = tricky_strings.filter(lambda text: "\x00" not in text) | st.just("arguments")
+metas = st.dictionaries(meta_keys, json_values | tricky_strings, max_size=4)
 whitespace = st.sampled_from(["", " ", "\n", "\t ", "\r\n  "])
 
 
@@ -242,6 +244,11 @@ def test_a_meta_declaring_nothing_is_forwarded_as_received(meta: str) -> None:
         pytest.param(
             f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol/ta\\u00adsks": {{}}}}}}}}', id="id soft hyphen"
         ),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": {{"{_ID}\\u0000": {{}}}}}}}}', id="id NUL"),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": ["{_ID}\\udc80"]}}}}', id="id lone surrogate, list"),
+        pytest.param(f'{{"{_CAPS}": {{"extensions\\u0000": ["{_ID}"]}}}}', id="extensions NUL"),
+        pytest.param(f'{{"{_CAPS}\\u0000": {{"extensions": ["{_ID}"]}}}}', id="capabilities NUL"),
+        pytest.param(f'{{"{_CAPS}\\ud800": {{"extensions": ["{_ID}"]}}}}', id="capabilities lone surrogate"),
     ],
 )
 def test_a_fold_variant_on_the_declaration_path_is_malformed(meta: str) -> None:

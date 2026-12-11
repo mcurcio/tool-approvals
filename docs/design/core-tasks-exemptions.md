@@ -318,6 +318,8 @@ output parses with the same identity. Config tests: one per load error; the floo
 - `envoy.md`: one line linking the capability limit.
 - `check-api.md`: `replaces_params`, `pass_with_params`, `forward_params` replacing the params span, the new field 3
   wording.
+- `README.md`: the MCP Tasks section, and the Check API block and verdict table (`replaces_params`,
+  `pass_with_params`).
 - `configuration.md`: name matchers, `no_approval_when`, its matching text, the floor and its probes, load errors,
   the example of §3, the JSON Schema reading, and single-quoting.
 - CHANGELOG through semantic-release, `feat:`; one minor release.
@@ -420,6 +422,7 @@ entries), `reference/wait.md`, `reference/agentgateway.md`, `reference/envoy.md`
 def key_fold(text: str) -> str:
     """NFKC, casefold, NFKC again, then every character of Unicode category Cf removed."""
 
+
 # kernel/calls.py
 @dataclass(frozen=True, slots=True)
 class ParsedCall:
@@ -427,11 +430,16 @@ class ParsedCall:
     arguments: Mapping[str, object]
     forward_params: bytes | None  # the params with every Tasks declaration cut out; None when none was declared
 
+
 def parse_call(principal: Principal, server: ServerName, params: bytes) -> ParsedCall | CallRejected: ...
+
+
 # declares_tasks(meta) is unchanged: exact keys, its one reader the wait server.
+
 
 # gate/core/messages.py
 def lookalike_tools_call(method: str) -> bool: ...  # now key_fold(method), whitespace removed, slashes mapped
+
 
 # gate/core/ports.py
 @dataclass(frozen=True, slots=True)
@@ -442,12 +450,13 @@ class GatewayContext:
     deadline: timedelta | None
     replaces_params: bool  # required: ext_mcp True, ext_authz False, Check API the request's field
 
+
 # gate/core/check.py
 @dataclass(frozen=True, slots=True)
 class Pass:
     attested: Principal | None = None
     params: bytes | None = None  # forward these in place of the received params; None: as received.
-                                 # Never set together with `attested` (the wait route is never cut).
+    # Never set together with `attested` (the wait route is never cut).
 ```
 
 Rejection reasons are the existing `RejectReason` values: `task-requested` (a `task` member; a declaring call where
@@ -514,24 +523,29 @@ class ValueKind(StrEnum):
     INT = "int"
     BOOL = "bool"
 
+
 @dataclass(frozen=True, slots=True)
 class Value:
     kind: ValueKind
     value: str | int | bool
 
+
 def value_of(json_value: object) -> Value | None:
     """The tagged value of a parsed JSON value; None for null, a float, an array or an object.
     bool is tested before int."""
 
+
 @dataclass(frozen=True, slots=True)
 class ArgumentSpec:
     values: tuple[Value, ...]  # non-empty, or () when `pattern` is set
-    pattern: str | None        # RE2 source text, matched in full; None when `values` is set
+    pattern: str | None  # RE2 source text, matched in full; None when `values` is set
     optional: bool
+
 
 @dataclass(frozen=True, slots=True)
 class Whitelist:
     arguments: Mapping[str, ArgumentSpec]  # read-only, in file order
+
 
 # config/patterns.py  (the one importer of re2)
 class PatternProblem(StrEnum):
@@ -539,18 +553,24 @@ class PatternProblem(StrEnum):
     CASE_FOLD = "sets the i flag"
     MATCH_ANYTHING = "matches anything"
 
+
 class PatternError(ValueError):
     problem: PatternProblem
 
+
 MATCH_ANYTHING_PROBES: Final[tuple[str, ...]]  # exactly the §3 probes
+
 
 @dataclass(frozen=True, slots=True)
 class FullMatch:
     source: str
+
     def matches(self, value: str) -> bool: ...  # re2 fullmatch on str
 
-def compile_pattern(source: str) -> FullMatch: ...         # raises PatternError(NOT_RE2 | CASE_FOLD)
+
+def compile_pattern(source: str) -> FullMatch: ...  # raises PatternError(NOT_RE2 | CASE_FOLD)
 def refuse_match_anything(pattern: FullMatch) -> None: ...  # raises PatternError(MATCH_ANYTHING)
+
 
 # config/views.py
 @dataclass(frozen=True, slots=True)
@@ -558,12 +578,15 @@ class NameMatcher:
     glob: str | None
     names: frozenset[str] | None
     regex: FullMatch | None  # exactly one of the three is set
+
     def matches(self, name: str) -> bool: ...  # glob: fnmatchcase, as today
+
 
 @dataclass(frozen=True, slots=True)
 class ExemptionView:
     whitelist: Whitelist
     patterns: Mapping[str, FullMatch]  # argument name → compiled pattern, for each argument with one
+
 
 @dataclass(frozen=True, slots=True)
 class RuleView:
@@ -574,14 +597,17 @@ class RuleView:
     attributes: Mapping[str, str]
     exemptions: tuple[ExemptionView, ...]  # () unless `no_approval_when`
 
+
 # gate/policy/arguments.py
 def fits(exemption: ExemptionView, arguments: Mapping[str, object]) -> bool: ...
+
 
 # gate/core/ports.py
 @dataclass(frozen=True, slots=True)
 class Require:
     requirement: RequirementName
     exemptions: tuple[Whitelist, ...] = ()
+
 
 # gate/core/check.py
 @dataclass(frozen=True, slots=True)
@@ -600,15 +626,19 @@ class Pending:
 class RegexName(Section):
     regex: Text
 
+
 type NameMatcherField = Text | Annotated[tuple[Text, ...], Field(min_length=1)] | RegexName
+
 
 class Argument(Section):
     values: Annotated[tuple[StrictStr | StrictInt | StrictBool, ...], Field(min_length=1)] | None = None
     regex: Text | None = None
     optional: bool = False
 
+
 class Exemption(Section):
     arguments: dict[Text, Argument]
+
 
 class Rule(Section):
     principal: NameMatcherField = DEFAULT_PATTERN

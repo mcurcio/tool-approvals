@@ -550,6 +550,22 @@
     - "gate.policy.rules[3].no_approval_when[0].arguments: 'MODE' and 'mode' are the same name under the key fold"  # the dump sorts keys
     - "gate.policy.rules[3].no_approval_when: Tuple should have at least 1 item"
 
+- name: an exempt argument's optional given as a string
+  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.no_approval_when.0.arguments.mode.optional: "yes" }
+  expect:
+    - "gate.policy.rules[3].no_approval_when[0].arguments.mode.optional: Input should be a valid boolean"
+    - "gate.policy.rules[3].no_approval_when: Tuple should have at least 1 item"
+
+- name: an exempt argument's optional given as a number
+  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.no_approval_when.0.arguments.mode.optional: 1 }
+  expect:
+    - "gate.policy.rules[3].no_approval_when[0].arguments.mode.optional: Input should be a valid boolean"
+    - "gate.policy.rules[3].no_approval_when: Tuple should have at least 1 item"
+
+- name: a name matcher that is a number
+  set: { gate.policy.rules.0.principal: 7 }
+  expect: ["gate.policy.rules[0].principal: a name matcher is a glob, a list of names or {regex: PATTERN}"]
+
 - name: the same whitelist twice, its values in another order
   set:
     gate.policy.rules.3: *exempting

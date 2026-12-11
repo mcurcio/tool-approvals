@@ -194,6 +194,16 @@ async def test_a_rule_naming_lists_matches_only_those_exact_names(principal: str
     assert await RulesFilePolicy(DEPLOY_RULES).decide(_call(principal, tool, {"mode": "dry-run"})) == Require(STRICT)
 
 
+async def test_a_listed_name_holding_glob_characters_matches_only_itself() -> None:
+    listed = NameMatcher(None, frozenset({"ci-*", "build?", "[ab]"}), None)
+    rules = RulesView(rules=(rule(listed, "*", "*", None),), default=STRICT)
+    policy = RulesFilePolicy(rules)
+    for principal in ("ci-*", "build?", "[ab]"):
+        assert await policy.decide(_input(principal, "files", "x")) == NoApproval()
+    for principal in ("ci-runner", "build1", "a"):
+        assert await policy.decide(_input(principal, "files", "x")) == Require(STRICT)
+
+
 async def test_a_regex_name_matcher_matches_in_full() -> None:
     rules = RulesView(
         rules=(rule(NameMatcher(None, None, compile_pattern("ci-[0-9]+")), "*", "*", None),), default=STRICT

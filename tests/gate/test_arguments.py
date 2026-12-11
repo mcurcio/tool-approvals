@@ -51,6 +51,19 @@ def test_arguments_that_do_not_fit(arguments: dict[str, object]) -> None:
     assert not fits(LISTED, arguments)
 
 
+@pytest.mark.parametrize(
+    ("pattern", "value", "text"),
+    [("[0-9]+", 7, "7"), ("true|false", True, "true"), ("null", None, "null"), ("1[.]5", 1.5, "1.5")],
+    ids=["a number", "a boolean", "null", "a float"],
+)
+def test_a_regex_refuses_a_value_that_is_not_a_string_even_where_its_text_would_match(
+    pattern: str, value: object, text: str
+) -> None:
+    exemption = exemption_view(Exemption.model_validate({"arguments": {"n": {"regex": pattern}}}))
+    assert fits(exemption, {"n": text})
+    assert not fits(exemption, {"n": value})
+
+
 def test_the_empty_whitelist_fits_only_no_arguments() -> None:
     assert fits(EMPTY, {})
     assert not fits(EMPTY, {"mode": "plan"})

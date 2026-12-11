@@ -259,9 +259,13 @@ def _members(text: str) -> dict[str, tuple[object, int, int]]:
 
 def _path_member(text: str, container: _Range, key: str) -> _Item | None:
     """The member `key` of the object at `container`, on the declaration path; None when absent. Another key that
-    equals `key` under the key fold is _Malformed: a server that folds keys would read it as `key`."""
+    equals `key` under the key fold is _Malformed: a server that folds keys would read it as `key`. So is any key of
+    the object holding a NUL or a lone surrogate: a server that ends a string at its NUL, or drops a lone surrogate,
+    could read it as `key`."""
     found = None
     for item in _items(text, container.start)[0]:
+        if item.key is not None:
+            _check_name(item.key)
         if item.key == key:
             found = item
         elif item.key is not None and key_fold(item.key) == key_fold(key):
@@ -283,10 +287,12 @@ def _extensions(text: str, meta: _Range) -> _Range | None:
 
 def _names_tasks(item: _Item) -> bool:
     """Whether an item of the extensions object or array (a member's key, a string element) names TASKS_EXTENSION
-    exactly. One that equals it under the key fold without being it is _Malformed."""
+    exactly. One that equals it under the key fold without being it is _Malformed, as is one holding a NUL or a lone
+    surrogate (see `_path_member`)."""
     name = item.value if item.key is None else item.key
     if not isinstance(name, str):
         return False
+    _check_name(name)
     if name == TASKS_EXTENSION:
         return True
     if key_fold(name) == key_fold(TASKS_EXTENSION):
@@ -377,7 +383,8 @@ def parse_call(principal: Principal, server: ServerName, params: bytes) -> Parse
     Every member (object form) or element (list form) of `_meta` → `io.modelcontextprotocol/clientCapabilities`
     → `extensions` that names `io.modelcontextprotocol/tasks` exactly, after JSON unescaping, is cut out of
     `forward_params` (`_splice`); None when there is none. A key on that path, or an extension id, that equals the
-    real one under the key fold without being identical is MALFORMED. Postcondition: `forward_params` parses to
+    real one under the key fold without being identical is MALFORMED, as is a NUL or a lone surrogate in a key of
+    an object on that path or in an extension id. Postcondition: `forward_params` parses to
     the same identity, declares nothing, and keeps every byte before and after the `_meta` value; otherwise the
     call is TASK_REQUESTED.
     """
