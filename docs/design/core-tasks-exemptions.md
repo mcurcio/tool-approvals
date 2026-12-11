@@ -1,13 +1,14 @@
 # Tasks rule and argument exemptions: two rules in the core, the same on every gateway
 
-> **Status:** proposed 2026-12-11, revised the same day after two reviews (answers in §8). The maintainer's
-> answers to the first draft's three questions are folded in.
+> **Status:** proposed 2026-12-11, revised the same day after two reviews (answers in §8); slices A and B built.
+> Revised again the same day with the maintainer's answers to §7's four questions and the build reviews' defaults
+> (§7, §8). One change to the built code follows: an exempting rule names no principal (§3 "Agent-neutral").
 > **Layer:** module and interfaces (two core rules, one policy-file key, one Check API field and verdict). It
 > reopens one system-layer sentence (§2, "Reopened").
 >
 > `domain (agreed)` → `system (one sentence reopened)` → `service (unchanged)` → **`module + interfaces (this page)`** → `implementation`
 >
-> **Asked of the maintainer:** agree the whitelist schema in §3, so the build can start. **Open questions:** §7.
+> **Asked of the maintainer:** the new questions in §7 ("New questions"). The answered ones bind the build now.
 
 ## 0. The maintainer's words
 
@@ -21,6 +22,9 @@ Verbatim, dated, tagged. Only R1 and R2 are requirements; everything else is gui
 | Guidance (whitelist) | 2026-12-11 | "the whitelist should be explicit but still allow some dynamic attributes like a target name. The config must account for these nuances so the infra author can craft the auto-approve precisely" |
 | Guidance (matching) | 2026-12-11 | "I would suggest a list or regex rather than a full dont-care `*`" |
 | Guidance (gateways) | 2026-12-11 | "I dont know. what does envoy have to do with this?" (read: one core rule, no per-gateway question) |
+| Guidance (agent-neutral) | 2026-12-11 | "At the approval layer, I am only configuring which tools — that the agent already has access to — require manual authorization. That list is absolute and there are no special clients that get to subvert approval of gated tools. And any agents that shouldn't get access would simply have it disabled entirely for that agent client." |
+| Guidance (open-ended regex) | 2026-12-11 | "No, allow open-ended" |
+| Guidance (arrays) | 2026-12-11 | "Not now" |
 | **R1** requirement | 2026-11-12 | An approval answer counts only from a signed-in approver with a passkey confirmation under 2 minutes old. No agent can read, answer or change approvals |
 | **R2** rule | 2026-11-16 | This repository is public open source: nothing about any one installation goes in it; an installation's values are configuration |
 
@@ -36,7 +40,9 @@ Verbatim, dated, tagged. Only R1 and R2 are requirements; everything else is gui
 | Exemption | `no_approval_when` on a requiring rule: one or more argument whitelists. A call that fits one runs without approval |
 | Argument whitelist | Every argument an exempted call may carry, each with what it accepts (`values` or `regex`) and whether it may be left out |
 | Name matcher | What `principal`, `server` and `tool` hold: a glob (as today), a list of exact names, or `{regex: …}` |
-| Key fold | NFKC, casefold, NFKC again, format characters (Unicode category Cf) removed. Moves from `gate.core.messages` to `kernel/folding.py` so the kernel and config can use it; `lookalike_tools_call` keeps its extra whitespace and slash steps on top |
+| Agent-neutral | An exempting rule applies to every agent that reaches the gate with the call: it names no principal (§3) |
+| Key fold | NFKC, casefold, NFKC again, format characters (Unicode category Cf) removed. Moves from `gate.core.messages` to `kernel/folding.py` so the kernel and config can use it |
+| Lookalike fold | The key fold, then whitespace removed and the confusable slashes (U+2044, U+2215, U+29F8, U+2571) read as `/`. Lives in `kernel/folding.py`; `lookalike_tools_call` and the extension-id check both use it |
 | Match-anything floor | The load check that refuses a regex accepting the empty string or every probe in a fixed set (§3) |
 
 ## 2. Rule 1: the Tasks rule
@@ -66,7 +72,7 @@ the declaration in one gateway's config works there, but puts a protection in co
 | Where the rule lives | Partly in gateway config | In every gateway's config | Once, in the core |
 | Config missing | Fails open | Fails closed | No config exists; without the ability the gate refuses, as today |
 
-A and C are not exclusive: §7 question 4 asks whether to add A's refusal as defence in depth.
+A and C are not exclusive: §7 question 4 asked whether to add A's refusal as defence in depth; it is not added.
 
 ### Reopened: one system-layer sentence
 
@@ -84,8 +90,10 @@ upstream server still never sees a declaration, and the executor takes Check API
 > **Reading a declaration.** A `task` member in params is refused (`task-requested`). Along the declaration path, a
 > key that is not one of the path's keys but equals one under the key fold is refused (`malformed`), and so is an
 > extension id (a member key of the object form, a string element of the list form) that equals
-> `io.modelcontextprotocol/tasks` under the key fold without being identical; ids and keys are compared after JSON
-> unescaping. Every member and element that names `io.modelcontextprotocol/tasks` exactly is cut, in either form.
+> `io.modelcontextprotocol/tasks` under the lookalike fold without being identical; ids and keys are compared after
+> JSON unescaping. A key of an object on the path, or an extension id, holding a NUL or a lone surrogate is refused
+> (`malformed`): a server that ends a string at its NUL, or drops a lone surrogate, could read it as the real one.
+> Every member and element that names `io.modelcontextprotocol/tasks` exactly is cut, in either form.
 > The parsed call carries `forward_params`: the received bytes with those items cut (the splice below), or none when
 > nothing was declared. **Postcondition:** `parse_call` on `forward_params` returns the same `CallIdentity`, finds
 > nothing to cut, and the bytes before and after the `_meta` value are identical to the received ones; otherwise
@@ -125,7 +133,7 @@ cut the splice got wrong.
 **Residual.** The claim covers per-request declarations only. `initialize` and every other non-`tools/call`
 message pass unchecked (`gate/core/messages.py`), so where a protocol version lets a session-level capability stand
 in for the per-request declaration, a server still sees one; and a server that answers with a task despite SEP-2663
-would then receive `tasks/*` follow-ups unchecked. §7 question 4.
+would then receive `tasks/*` follow-ups unchecked. Accepted (§7 answer 4).
 
 ### Capability, not a rule
 
@@ -160,7 +168,8 @@ An exemption sits on the requiring rule it exempts, so it can only remove that r
 Rules stay first-match-wins, so an exempting rule placed after a broader requiring rule never applies; the load
 check below refuses the provable case (every named call decided earlier), and §6 states the rest. It is an explicit
 whitelist over the call's **whole** argument set: an argument the whitelist does not name means approval is
-required. Matching on an exempting rule is a list or a regex, never a glob.
+required. Matching `server` and `tool` on an exempting rule is a list or a regex, never a glob; the rule names no
+principal (below).
 
 **Why not a JSON Schema profile.** Infra authors know the vocabulary, and MCP tools publish `inputSchema` in it. But
 a profile would keep the names and change the meanings: JSON Schema `pattern` is an unanchored ECMA-262 search, so
@@ -176,9 +185,8 @@ gate:
   policy:
     kind: rules
     rules:
-      - principal: [release-bot, ci-runner]  # exempting rules name all three as a list or {regex: …}
-        server: [builds]
-        tool: [deploy]
+      - server: [builds]                     # an exempting rule names server and tool as a list or {regex: …},
+        tool: [deploy]                       # and no principal: it applies to every agent
         require: reviewed                    # an exemption only sits on a rule that requires approval
         no_approval_when:                    # one or more whitelists; a call that fits any one runs unasked
           - arguments:
@@ -190,8 +198,17 @@ gate:
 ```
 
 `principal`, `server` and `tool` on **every** rule take a name matcher, so each key has one grammar: a string is a
-glob as today; a list holds exact names; `{regex: …}` is an RE2 full match. On an exempting rule all three must be
-given as a list or a regex. `configuration.md` advises single-quoting every regex and string value: in a YAML
+glob as today; a list holds exact names; `{regex: …}` is an RE2 full match. On an exempting rule `server` and
+`tool` must be given as a list or a regex, and `principal` must be left out.
+
+**Agent-neutral.** The maintainer's answer (§0, §7 answer 1): approval rules say which tools need a person, and
+"there are no special clients that get to subvert approval of gated tools"; an agent that should not use a tool has
+it "disabled entirely for that agent client", which is the gateway's authorization, not this policy. So an exemption
+is a property of the tool and its arguments alone: an exempting rule never names or matches principals. The
+`principal` key on a rule with `no_approval_when` is refused at load in every form, the glob `*` included, so no
+exempting rule reads as if it were scoped to some agents. Left out, it is the default glob `*`: the rule matches
+every principal, as any rule without the key does today. `attributes` on an exempting rule are unchanged (§7, new
+question 1). `configuration.md` advises single-quoting every regex and string value: in a YAML
 double-quoted string `"\b"` is a backspace and an unknown escape is a load error.
 
 ### Matching (exact text for `configuration.md`)
@@ -206,7 +223,8 @@ double-quoted string `"\b"` is a backspace and an unknown escape is a load error
 - `regex` accepts a JSON string the pattern matches in full: the binding's `fullmatch` (RE2 `ANCHOR_BOTH`), never
   the pattern wrapped as `^…$`; patterns are `str` (RE2's UTF-8 mode), never `bytes` (Latin-1). `.` excludes newline
   unless the pattern says `(?s)`. A non-string value is not accepted.
-- `null`, floats, arrays and objects are never accepted. There are no nested paths (arrays: §7 question 3).
+- `null`, floats, arrays and objects are never accepted. There are no nested paths. Arrays stay out (§7 answer 3:
+  "Not now").
 - Examples that need approval: `{mode:"Dry-Run"}`, `{mode:"dry-run", force:true}`, `{mode:"dry-run", MODE:"x"}`,
   `{target:"web"}` (mode missing), `{mode:"dry-run", target:"Web 1"}`, `{mode:"dry-run", verbose:1}`.
 
@@ -225,7 +243,8 @@ fixed set of newline-free, printable-ASCII strings:
 | every printable ASCII character once, U+0020 to U+007E in order (95 characters) | the whole printable range |
 
 This refuses `.*`, `.+`, `(?s).+`, `[\s\S]+`, `[^\n]+`, `[ -~]+`, `\S*|\s*`, `[a-z]*` and `.{1,95}`; it accepts
-`[a-z][a-z0-9-]{0,62}`. It is a floor, not a judge: `.{1,94}` and `[a-z0-9]{1,1000}` pass it (§6, §7 question 2).
+`[a-z][a-z0-9-]{0,62}`. It is a floor, not a judge: `.{1,94}`, `[a-z0-9]{1,1000}` and `[a-z][a-z0-9-]*` pass it.
+Open-ended repetition (`*`, `+`, `{n,}`) is allowed (§7 answer 2: "No, allow open-ended").
 The probes need no newline: `.` already excludes it, so a newline probe is what let `.+` through before.
 
 **Load errors (the gate does not start).** Paths are `gate.policy.rules[i]`, `…no_approval_when[j]`,
@@ -233,9 +252,11 @@ The probes need no newline: `.` already excludes it, so a newline probe is what 
 
 - `no_approval_when` on a `require: none` rule, or on a rule whose `server` matcher matches the wait route's server
   name (glob, list or regex): decided before policy, so dead config.
-- An exempting rule that leaves out `principal`, `server` or `tool`, or gives one as a glob string.
-- An exempting rule whose `principal`, `server` and `tool` are all lists and every listed triple is matched by an
-  earlier rule with no `attributes`: it can never apply. (A regex or an earlier rule with attributes is not judged.)
+- An exempting rule that gives `principal` at all (agent-neutral, above).
+- An exempting rule that leaves out `server` or `tool`, or gives one as a glob string.
+- An exempting rule whose `server` and `tool` are both lists and every listed pair is matched by an earlier rule
+  with no `attributes` whose `principal` is the glob `*` (written or left out): it can never apply. (A regex, an
+  earlier rule with attributes, or an earlier rule naming principals is not judged.)
 - An argument with neither or both of `values` and `regex`; an empty `values`; a duplicated value; a value of a type
   that cannot be listed (YAML is read with strict types, so `1` stays an integer); a string holding NUL.
 - An argument name that is empty or padded, or two names in one whitelist equal under the key fold.
@@ -257,16 +278,19 @@ compiled patterns. Matching is one pure function, `fits`, in `gate/policy/argume
 
 **It cannot widen access, and R1 is untouched.** tool-approvals grants no access: the gateway's authorization
 decides which calls reach the gate. An exemption only turns `Require` into `NoApproval` for a call that its rule
-already matched and that fits a whitelist the operator wrote. Without the key, behaviour is unchanged byte for byte.
+already matched and that fits a whitelist the operator wrote, whichever agent made it: no principal is exempted
+over another. Without the key, behaviour is unchanged byte for byte.
 Exemptions live in operator config no agent can write; approvals and answers are not touched.
 
 ### How it shows
 
 - **An exempted call** is `NoApproval`: no Approval, no ticket, logged by the gate like every `require: none` call.
 - **A gated call whose rule has exemptions:** `Require.exemptions` travels into `Pending.exemptions`, and the Pending
-  words gain one sentence per whitelist, so the agent can choose an exempt form itself: "This tool runs without
-  approval when called with only: `mode` one of "dry-run", "plan"; optionally `target` matching
-  `[a-z][a-z0-9-]{0,62}`; optionally `verbose` one of true, false." The words reach every mapping through
+  words gain one sentence per whitelist, so the agent can choose an exempt form itself: `This tool runs without
+  approval when called with only: "mode" one of "dry-run", "plan"; optionally "target" matching
+  "[a-z][a-z0-9-]{0,62}"; optionally "verbose" one of true, false.` Every name, string value and pattern is one
+  JSON string literal (`kernel.wording.quoted`), so a backtick, quote or newline the operator wrote inside one
+  cannot end the quoting; a pattern's backslashes read doubled (`"\\d"`). The words reach every mapping through
   `agent_text`, as today. The call has by then already filed an Approval (§6).
 - **The approval page** is unchanged; it already shows the exact arguments.
 
@@ -283,6 +307,8 @@ The shared golden cases (`tests/gate/cases.py`) run through every mapping. The e
 | Declaration under an escaped key; among other extensions; first, middle, last and only member | Only that member cut; other bytes identical | `task-requested` |
 | List form, once, twice, and once escaped (`io.modelcontextprotocol\/tasks`) | Every occurrence cut | `task-requested` |
 | `Extensions` beside `extensions`; `IO.modelcontextprotocol/clientCapabilities`; id `io.modelcontextprotocol/Tasks` (object and list) | `malformed` | `malformed` |
+| Id `io.modelcontextprotocol/ tasks`, `io.modelcontextprotocol\u2215tasks` (division slash), `io.modelcontextprotocol\u2044tasks` (object and list) | `malformed` | `malformed` |
+| A NUL or a lone surrogate in a path key or an extension id | `malformed` | `malformed` |
 | `task` member | `task-requested` | `task-requested` |
 | `_meta` a string or an array | `malformed` | `malformed` |
 | Wait route with the declaration | Pass unchanged | same |
@@ -294,8 +320,9 @@ The shared golden cases (`tests/gate/cases.py`) run through every mapping. The e
 | `{mode:"Dry-Run"}`, `{mode:"dry-run "}`, `{mode:["dry-run"]}`, `{target:"web"}` | `Pending` |
 | `{mode:"dry-run", force:true}`, `{mode:"dry-run", MODE:"x"}`, `{mode:"dry-run", "ſode":"x"}` | `Pending` |
 | `{mode:"plan", target:"Web 1"}`, `{target:"web\n"}`, `{target:7}`, `{verbose:1}`, `{mode:null}` | `Pending` |
-| Principal outside the list; tool `deploy2` | `Pending` |
-| Pending words of a gated call on that rule | Names both whitelists |
+| `{mode:"dry-run"}` from two different principals | Pass for both |
+| Tool `deploy2`; server `builds2` | `Pending` |
+| Pending words of a gated call on that rule | Names both whitelists; a pattern holding a backtick and a newline renders as one JSON string |
 
 Per mapping: ext_mcp answers `mutated` with the exact bytes and the header mutation; the agentgateway end-to-end
 suite shows the upstream receives the cut params and a Wait Task still opens and is read; a Check API caller that
@@ -320,8 +347,9 @@ output parses with the same identity. Config tests: one per load error; the floo
   wording.
 - `README.md`: the MCP Tasks section, and the Check API block and verdict table (`replaces_params`,
   `pass_with_params`).
-- `configuration.md`: name matchers, `no_approval_when`, its matching text, the floor and its probes, load errors,
-  the example of §3, the JSON Schema reading, and single-quoting.
+- `configuration.md`: name matchers, `no_approval_when`, its matching text, agent-neutral exempting rules (no
+  `principal`, and why: the gateway decides who may call a tool), the floor and its probes (open-ended repetition
+  allowed), load errors, the example of §3, the JSON Schema reading, and single-quoting.
 - CHANGELOG through semantic-release, `feat:`; one minor release.
 
 ## 6. Costs
@@ -338,37 +366,61 @@ output parses with the same identity. Config tests: one per load error; the floo
 - **Exemptions trust the author's model of the tool.** The whitelist closes the "another argument cancels it" gap,
   but a listed value the server reads differently still runs unasked. The gate does not see tool schemas.
 - **Strictness costs convenience:** a tool that gains a new optional argument needs its whitelist updated before
-  calls using it run unasked. That fails closed. A tool taking an array of targets cannot be exempted (§7 q3).
+  calls using it run unasked. That fails closed. A tool taking an array of targets cannot be exempted (§7 answer 3).
 - **Rule order:** an exempting rule shadowed by an earlier one is refused only when provable; one shadowed through a
   regex or an attribute rule loads and never applies.
-- **The match-anything floor is a floor, not a judge:** `[a-z0-9]{1,1000}` passes it.
+- **The match-anything floor is a floor, not a judge:** `[a-z0-9]{1,1000}` and open-ended patterns such as
+  `[a-z][a-z0-9-]*` pass it, by choice (§7 answer 2).
+- **An exemption cannot be scoped to some agents.** An operator who wants one agent to run a tool's dry run unasked
+  and another not cannot say so here; per-agent access is the gateway's authorization (§3 "Agent-neutral").
 - **Pending words arrive after the Approval is filed.** A non-exempt call files an Approval before the agent learns
   the exempt forms; an agent that then retries in an exempt form leaves that Approval in the approvers' queue until
   answered or past its `answer_deadline`, and it counts toward the agent's `waiting_per_principal` cap
   (`queue-full`) meanwhile.
 - **Size:** about 600 lines of code, 800 of tests, nine docs.
 
-## 7. Open questions and what happens next
+## 7. Questions, answers and what happens next
 
-1. **Which keys does "a list or regex rather than a full dont-care `*`" cover on an exempting rule?** *(general
-   guidance)* The draft applies it to `principal`, `server` and `tool`: all three must be a list or a regex, so a new
-   agent gains no unasked call until it is added. Two keys are open: (a) the alternative of requiring it only of
-   `server` and `tool`, leaving who-may to the gateway's authorization; (b) `attributes`, which today take globs,
-   `*` included, and which the draft leaves as they are.
-2. **Should a regex have to bound its length?** *(general guidance)* The floor refuses patterns that accept anything
-   printable, not broad ones such as `[a-z0-9]{1,1000}`. Refusing unbounded repetition (`*`, `+`, `{n,}`) at load
-   would make every accepted value bounded, at the cost of a little more typing. The draft does not refuse it.
-3. **Should a whitelist accept an array of target names?** *(general guidance)* Your words were "dynamic attributes
-   like a target name". A tool shaped `{"mode":"plan","targets":["web-1","web-2"]}` cannot be exempted today. One
-   form would be an array whose every item fits the argument's `values` or `regex`, with a maximum count. The draft
-   accepts no arrays.
-4. **Also refuse `tasks/*` off the wait route, as defence in depth?** *(general guidance)* The cut leaves the
-   residual of §2: a server that answers with a task anyway, or a session-level capability, would let `tasks/*`
-   follow-ups pass unchecked. Refusing `tasks/*` everywhere but the wait route closes that, at the cost of one more
-   message rule. The draft does not add it.
+### Answered, 2026-12-11 (general guidance)
 
-Next: with these settled, the slices of §9 build both rules, the docs and the conformance cases, released as one
-minor version.
+1. **Which keys does "a list or regex rather than a full dont-care `*`" cover on an exempting rule?** The draft
+   required all three of `principal`, `server` and `tool` as a list or a regex, and asked whether to leave who-may to
+   the gateway's authorization instead. **Answer:** "At the approval layer, I am only configuring which tools — that
+   the agent already has access to — require manual authorization. That list is absolute and there are no special
+   clients that get to subvert approval of gated tools. And any agents that shouldn't get access would simply have
+   it disabled entirely for that agent client." **Taken as:** exemptions are agent-neutral; an exempting rule names
+   no principal, and giving one is a load error (§3 "Agent-neutral"). `server` and `tool` stay a list or a regex.
+   `attributes` and ordinary rules: new question 1.
+2. **Should a regex have to bound its length?** **Answer:** "No, allow open-ended". **Taken as:** `*`, `+` and
+   `{n,}` are accepted; the match-anything floor stays as written (§3).
+3. **Should a whitelist accept an array of target names?** **Answer:** "Not now". **Taken as:** arrays are never
+   accepted (§3); the cost stays in §6.
+4. **Also refuse `tasks/*` off the wait route, as defence in depth?** Not added; the maintainer did not object to
+   that default. The residual of §2 is accepted.
+
+### New questions
+
+1. **Does "no special clients" bind ordinary rules too, and `attributes`?** *(asked as: absolute requirement or
+   general guidance, your call; your words say "that list is absolute")* Background: before this record, every
+   policy rule already took a `principal` glob, and this record lets it be a list or a regex too. On an ordinary
+   rule that key decides which requirement an agent's call gets, so a rule `principal: [some-agent]`, `tool:
+   [deploy]`, `require: none` placed before a rule requiring approval for `deploy` lets that one agent run `deploy`
+   unasked: a special client skipping approval of a gated tool, done without `no_approval_when`. The same holds for
+   `attributes`, which match values the gateway supplies (one may carry the client's name), on ordinary and
+   exempting rules alike. This revision changes neither: it refuses `principal` only on exempting rules. The
+   choices are (a) keep `principal` and `attributes` on ordinary rules, read as "which requirement level", with the
+   gap above stated in `configuration.md`; (b) refuse `principal` on every rule, so the policy is a list of tools
+   alone; (c) refuse it only where it can lower approval: on a rule whose requirement is `none` or weaker than a
+   later rule matching the same tool. Each of (b) and (c) also needs an answer for `attributes`.
+2. **Should the declaration path's keys get the lookalike fold too?** *(general guidance)* Background: the build
+   default you saw applies the method lookalike check (whitespace removed, confusable slashes) to the Tasks
+   extension id. The path keys (`_meta`, `io.modelcontextprotocol/clientCapabilities`, `extensions`) still get the
+   key fold only, so `io.modelcontextprotocol\u2215clientCapabilities` (a division slash) is read as an unrelated key
+   and passes. Applying the same fold there would refuse it as `malformed`; nothing that is the real key changes.
+   This revision does not, because the default named the id only.
+
+Next: the implementer makes the code changes below (§9 "Revision of 2026-12-11"); the new questions change nothing
+built until answered. Released with slices A and B as one minor version.
 
 ## 8. Review answers
 
@@ -399,6 +451,16 @@ Two reviews of the first revision, 2026-12-11. Every P0 and P1 is answered in th
 | Proto field numbers and field 3 comment | §9 Slice A: request field 5, verdict field 9 (8 stays reserved), field 3 reworded |
 | Envoy told in four places | §2 table only; others link |
 
+Reviews of the built slices, 2026-12-11. Their defaults, which the maintainer saw and did not object to:
+
+| Finding | Answer |
+|---|---|
+| A NUL or lone surrogate on the declaration path reads as the real key to some servers | §2: refused as `malformed` (built in the fix after slice B) |
+| `optional` was frozen as `bool`, which pydantic coerces (`'yes'`, `1`) | Stays `StrictBool` as built; §9 erratum |
+| A regex in the Pending words could hold a backtick or newline and break the backtick quoting | §3 "How it shows": every name, string value and pattern a JSON string literal |
+| A lookalike of the Tasks id (whitespace, confusable slash) passed uncut | §2: the lookalike fold, the methods' check, refuses it as `malformed` |
+| The load-error table quoted names unlike the code | §9 table aligned with the code's texts |
+
 ## 9. Slices
 
 Two slices, landed in order: **A, then B branching from A's landed tip** (they share `check.py`, `ports.py`,
@@ -423,6 +485,10 @@ def key_fold(text: str) -> str:
     """NFKC, casefold, NFKC again, then every character of Unicode category Cf removed."""
 
 
+def lookalike_fold(text: str) -> str:
+    """key_fold(text), then whitespace removed and U+2044, U+2215, U+29F8 and U+2571 read as `/`."""
+
+
 # kernel/calls.py
 @dataclass(frozen=True, slots=True)
 class ParsedCall:
@@ -438,7 +504,7 @@ def parse_call(principal: Principal, server: ServerName, params: bytes) -> Parse
 
 
 # gate/core/messages.py
-def lookalike_tools_call(method: str) -> bool: ...  # now key_fold(method), whitespace removed, slashes mapped
+def lookalike_tools_call(method: str) -> bool: ...  # method != TOOLS_CALL and lookalike_fold(method) == TOOLS_CALL
 
 
 # gate/core/ports.py
@@ -460,8 +526,8 @@ class Pass:
 ```
 
 Rejection reasons are the existing `RejectReason` values: `task-requested` (a `task` member; a declaring call where
-`replaces_params` is false; a failed postcondition) and `malformed` (a fold-variant key or id on the declaration
-path). No new reason. Agent words (`wording._REJECTED`, `_REJECTED_NEXT`):
+`replaces_params` is false; a failed postcondition) and `malformed` (a fold-variant key, a lookalike id, or a NUL
+or lone surrogate on the declaration path). No new reason. Agent words (`wording._REJECTED`, `_REJECTED_NEXT`):
 
 - `TASK_REQUESTED`: "it asks to run as a task, or declares the Tasks extension where this gateway cannot remove
   the declaration" / "Make the call again without a `task` member and without declaring the Tasks extension."
@@ -633,7 +699,7 @@ type NameMatcherField = Text | Annotated[tuple[Text, ...], Field(min_length=1)] 
 class Argument(Section):
     values: Annotated[tuple[StrictStr | StrictInt | StrictBool, ...], Field(min_length=1)] | None = None
     regex: Text | None = None
-    optional: bool = False
+    optional: StrictBool = False  # erratum: frozen as `bool`, built and kept strict
 
 
 class Exemption(Section):
@@ -655,21 +721,58 @@ class Rule(Section):
 |---|---|
 | `R.no_approval_when` | `an exemption needs a rule that requires approval` |
 | `R.no_approval_when` | `the rule's server matches the wait route, which is decided before policy` |
-| `R.principal` / `.server` / `.tool` | `an exempting rule names this as a list or a regex, not a glob` (also when left out) |
-| `R.no_approval_when` | `rules[k] decides every call this rule names, so its exemptions never apply` |
+| `R.principal` | `an exempting rule names no principal: it applies to every agent, and who may call the tool is the gateway's authorization` (any form, `*` included) |
+| `R.server` / `.tool` | `an exempting rule names this as a list or a regex, not a glob` (also when left out) |
+| `R.no_approval_when` | `rules[k] decides every call this rule names, so its exemptions never apply`; with several, `rules[k], rules[m] decide every call …` |
 | `R.no_approval_when[j].arguments.<name>` | `give exactly one of values and regex` |
 | `R.no_approval_when[j].arguments.<name>.values` | `a value is listed twice` / `a string holds NUL` |
-| `R.no_approval_when[j].arguments` | `an argument name is empty or padded` / `<a> and <b> are the same name under the key fold` |
+| `R.no_approval_when[j].arguments` | `an argument name is empty or padded` / `'<a>' and '<b>' are the same name under the key fold` (Python `repr` of each name, first written first) |
 | `R.no_approval_when[j]` | `the same whitelist as no_approval_when[k]` |
 | any `…regex` | `PatternProblem` text: `does not compile under RE2`, `sets the i flag`, `matches anything` |
 
 An empty `values` or `no_approval_when`, and a value of a type that cannot be listed, are pydantic errors at the
 same paths.
 
-**Pending sentence** (appended to the Pending words, one per whitelist, in file order; values as JSON):
-"This tool runs without approval when called with only: `<name>` one of <v1>, <v2>; optionally `<name>` matching
-`<pattern>`." Arguments in file order, `optionally ` before each optional one, joined by `; `. An empty whitelist
-reads "This tool runs without approval when called with no arguments."
+**Pending sentence** (appended to the Pending words, one per whitelist, in file order; `Q(x)` is
+`kernel.wording.quoted(x)`, one JSON string literal; values as JSON): `This tool runs without approval when called
+with only: Q(<name>) one of <v1>, <v2>; optionally Q(<name>) matching Q(<pattern>).` Arguments in file order,
+`optionally ` before each optional one, joined by `; `. An empty whitelist reads `This tool runs without approval
+when called with no arguments.`
 
 **Tests:** the exemption rows of §4 in `cases.py`; one config test per load error; the floor and the `re2.error`
 test; `fits` unit tests over values, types and the key set; the Pending words.
+
+### Errata to the frozen text
+
+- Slice B's schema showed `optional: bool = False`; it is built and frozen as `StrictBool`, so `optional: 'yes'` or
+  `optional: 1` is a load error, as every other flag in the file.
+- Slice A did not name the NUL and lone-surrogate refusal on the declaration path; it was added in the fix after
+  slice B and is now in §2 and §4.
+
+### Revision of 2026-12-11: the code changes it asks for
+
+One small slice after B, on the same branch. **Owned files:** `kernel/folding.py`, `kernel/calls.py`,
+`gate/core/messages.py`, `config/checks.py`, `gate/core/wording.py`, `tests/kernel`, `tests/gate`, `tests/config`
+(`refusals.yaml` and its tests), `reference/configuration.md`, `design/module.md`, `README.md` where it shows an
+exempting rule.
+
+1. **Lookalike fold in the kernel.** `kernel/folding.py` gains `lookalike_fold` (above), holding the confusable-slash
+   table now in `gate/core/messages.py`; `lookalike_tools_call` becomes `method != TOOLS_CALL and
+   lookalike_fold(method) == TOOLS_CALL`. In `kernel/calls.py`, `_names_tasks` refuses an id that is not
+   `TASKS_EXTENSION` but whose `lookalike_fold` equals it, with `_Malformed("a lookalike of the Tasks extension
+   id")` (this replaces the key-fold-only test). Path keys keep the key fold (§7 new question 2).
+2. **No principal on an exempting rule.** In `config/checks.py`, `_EXEMPTING_KEYS` becomes `("server", "tool")`; a
+   rule with `no_approval_when` that has `principal` in `model_fields_set` yields `gate.policy.rules[i].principal:
+   an exempting rule names no principal: it applies to every agent, and who may call the tool is the gateway's
+   authorization`, whatever its form, and its floor is not checked.
+3. **Shadowing without principals.** `_shadowed` judges only when `server` and `tool` are both lists; the deciders
+   are earlier rules with no `attributes` whose `principal` is the glob `*` (`Rule.principal == "*"`, the default
+   included); it yields when every `(server, tool)` pair is matched by one, with the existing texts.
+4. **Pending quoting.** `wording._accepts` renders the name as `quoted(name)` and the pattern as
+   `matching {quoted(pattern)}`; values stay `json.dumps(value, ensure_ascii=False)`, which is what `quoted` does
+   for strings. No backticks remain in the sentence.
+5. **Tests and docs.** `refusals.yaml`: the shared exempting rule drops `principal`; the glob-principal and
+   regex-principal cases become "an exempting rule giving principal" (a list, a regex, and `'*'`, each refused with
+   the text in 2); the shadowing case uses an earlier rule without `principal`, plus one with a principal list that
+   is not judged. `cases.py`: §4's new exemption and Tasks rows. Wording test: a pattern holding a backtick and a
+   newline. `configuration.md`, `module.md` and `README.md` follow §3 and §5.
