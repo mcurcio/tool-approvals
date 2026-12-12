@@ -39,8 +39,7 @@ The Python packages, what each may import, what each module promises, and how Ap
 | Term | Meaning |
 |---|---|
 | Kernel | The pure package the three services share ([Shared Kernel](https://www.domainlanguage.com/ddd/reference/)) |
-| Gateway attributes | Operator-named string values a mapping copies from the gateway's own metadata, only the names its `attributes` lists |
-| Gateway port | `GatewayContext` (principal, server, gateway attributes, the hook's deadline) and `Checker`: all the gate's core and policy know of any gateway |
+| Gateway port | `GatewayContext` (principal, server, the hook's deadline, whether the gateway can replace params) and `Checker`: all the gate's core and policy know of any gateway |
 | Span | The exact byte range of one JSON value inside a larger text |
 | Form token | The desk's signed proof that an answer comes from the page that showed this digest |
 | Cursor | One channel's delivery position (the last delivered event id) |
@@ -57,7 +56,7 @@ The Python packages, what each may import, what each module promises, and how Ap
  │ mappings/ ext_mcp      │ │ mcp/  server (tool)  │ │ edges/ requests (gRPC)  desk/  answers* admin*      │
  │           ext_authz    │ │       tasks, calls   │ │ infra/ store/ (repositories, UoW, locks, clock,     │
  │           check_api    │ │ core/ hold (use case)│ │        migrations)  feed (LISTEN)  sources          │
- │           attributes   │ │   wording            │ │        channels/*                                   │
+ │           metadata     │ │   wording            │ │        channels/*                                   │
  │           errors       │ │   port WaitRequests  │ │ app/   requests waits answers deadlines rules       │
  │ policy/ rules_file     │ └──────────────────────┘ │        attempts ports  delivery* audit*             │
  │   authzen* opa*        │                          │ domain/ approval (Approval, Wait)  answer  issuer   │
@@ -90,7 +89,7 @@ standard library's network, process and database modules):
 | C7 | `approvals.app.answers` is importable only by `edges.desk`, `edges.answers` and `main`; `edges.requests`, `app.requests`, `app.waits` and `infra.channels` import none of `app.answers`, `edges.desk`, `edges.answers`, `domain.issuer` | protected + forbidden |
 | C8 | `requests_client` is importable only by `gate.main` and `wait.main` | protected |
 | C9 | `gate.core` and `gate.policy` import no `gate.mappings`, no `contract.agentgateway` and no Envoy types (`envoy`, `xds`, `udpa`, `validate`): each gateway is an optional adapter at the edge, reaching the core only through the gateway port | forbidden |
-| C10 | The adapters `gate.mappings.check_api`, `ext_mcp` and `ext_authz` import none of each other; only `ext_authz` imports Envoy's types and only `ext_mcp` imports `contract.agentgateway` (the shared `attributes`, `errors` and `grants` import neither) | independence, forbidden |
+| C10 | The adapters `gate.mappings.check_api`, `ext_mcp` and `ext_authz` import none of each other; only `ext_authz` imports Envoy's types and only `ext_mcp` imports `contract.agentgateway` (the shared `metadata`, `errors` and `grants` import neither) | independence, forbidden |
 | C11 | The channel adapters `approvals.infra.channels.webhook` and `web_push` import none of each other, and only `approvals.main` imports `approvals.infra.channels` | independence, protected |
 
 `pyproject.toml` holds the exact contracts.
@@ -99,19 +98,20 @@ standard library's network, process and database modules):
 
 | Module | Takes | Gives | Never |
 |---|---|---|---|
-| `kernel.calls` | principal, server, params bytes; a JSON-RPC body | `CallIdentity` or `CallRejected`; the params span, or a client's JSON-RPC response (`read_rpc_message`); the shown digest (computed only here) | Re-encode; accept duplicate or escaped-duplicate keys, trailing data, extra top-level keys, a task request (a `task` member or a Tasks declaration in `_meta`), nesting past 32 levels, a number that overflows a float, an empty name, a NUL or lone surrogate in a name or an argument key or string; a batch, or a duplicate `method` or `params` |
+| `kernel.calls` | principal, server, params bytes; a JSON-RPC body | `ParsedCall` (`CallIdentity`, the parsed arguments, and `forward_params`: the params with the client capabilities rebuilt from `CLIENT_CAPABILITIES` and the Tasks id cut out of `extensions`, or none when nothing was cut, checked by a postcondition that refuses a wrong cut) or `CallRejected`; the params span, or a client's JSON-RPC response (`read_rpc_message`); the shown digest (computed only here) | Fold or guess at keys (every key is compared exactly); re-encode outside the cut; accept duplicate or escaped-duplicate keys, trailing data, extra top-level keys, a task request (a `task` member), a NUL or a lone surrogate anywhere in `_meta`, nesting past 32 levels, a number that overflows a float, an empty name, a NUL or lone surrogate in a name or an argument key or string; a batch, or a duplicate `method` or `params` |
+| `kernel.whitelists` | an exempting rule's whitelists | `Whitelist` (every argument an exempted call may carry, by exact name, in file order), `ArgumentSpec` (listed values or a pattern's source text, and whether it may be left out), `Value` (a JSON value tagged with its kind), `value_of`: pure data the gate's core carries and its wording renders | Hold a regex engine; let `true` equal `1` |
 | `kernel.requirements` | assurance scale, requirements | `stricter`, `meets_floor`, `qualify` | Read an identity provider or a clock |
 | `contract_mapping` | kernel results; ApprovalRequests replies | the one wire form of each value, both directions; the method paths; the `Refused` and `Rejected` messages the Check API writes too | Know a grant, a configuration or a service; read a reply of a kind it does not know as anything but `UnknownReply` |
-| `gate.core` | a `GatewayContext` (principal, server, gateway attributes, the hook's deadline) and the params bytes; a JSON-RPC body (`gate.core.messages`) | which messages are checked: `tools/call` alone, a method that only reads as it (case, padding, a confusable slash) refused, every other well-formed message passing on every route, `tasks/*` included, the one message rule every adapter applies; the verdict, within the sooner of `check_budget` and the deadline less a 250 ms reply reserve; on the wait server's route (`wait_route.server`), `pass` carrying the attested principal at once, without parsing, policy or Approvals, for its `tools/call` and for every message passed unchecked (`unchecked`): the one wait-route rule every adapter applies | Know a wire or a gateway; send the wait route to policy |
-| `gate.mappings.*` | one gateway's hook message | a `GatewayContext` holding only the attributes its configuration maps, and the RPC's inbound deadline; the verdict in the gateway's encoding; on a pass, `ext_mcp` and `ext_authz` set the principal header to the attested principal the verdict carries (the wait route) or remove it | Depend on `CheckCore` (only on `Checker`); read caller or server from the body; recognise the wait route or choose which methods are checked themselves; copy metadata it was not told to |
-| `gate.policy.*` | principal, server, tool, arguments, gateway attributes | `none` or `require(name)`; anything else refuses (the rules file raises when a rule whose principal, server and tool match names an attribute the call lacks) | Cache; decide reach; know a gateway's metadata keys |
+| `gate.core` | a `GatewayContext` (principal, server, the hook's deadline, `replaces_params`) and the params bytes; a JSON-RPC body (`gate.core.messages`) | which messages are checked: `tools/call` alone, by its exact name, every other well-formed message passing on every route, `tasks/*` included, the one message rule every adapter applies; the verdict, within the sooner of `check_budget` and the deadline less a 250 ms reply reserve; on the wait server's route (`wait_route.server`), `pass` carrying the attested principal at once, without parsing, policy or Approvals, for its `tools/call` and for every message passed unchecked (`unchecked`): the one wait-route rule every adapter applies; the Tasks rule's gate half: a call whose client capabilities need a cut is `task-requested` where `replaces_params` is false, and elsewhere decided on its identity, policy given `PolicyInput` (server, tool, arguments), Approvals given the cut params and every pass naming them (`Pass.params`) | Know a wire or a gateway; send the wait route to policy |
+| `gate.mappings.*` | one gateway's hook message | a `GatewayContext` holding the attested principal and server (read with `gate.mappings.metadata` where the gateway carries them in a Struct), the RPC's inbound deadline, and whether its gateway can replace params (a fact of the mapping's code: `ext_mcp` yes, `ext_authz` no; the Check API request's own field); the verdict in the gateway's encoding (a pass naming params: `ext_mcp`'s `mutated`, the Check API's `pass_with_params`, and `unavailable` from a mapping that cannot forward them); on a pass, `ext_mcp` and `ext_authz` set the principal header to the attested principal the verdict carries (the wait route) or remove it | Depend on `CheckCore` (only on `Checker`); read caller or server from the body; recognise the wait route or choose which methods are checked themselves; copy any other gateway metadata |
+| `gate.policy.*` | `PolicyInput`: server, tool, arguments (never the agent: rules target tools) | `none` or `require(name)`, carrying the deciding rule's argument whitelists (`Require.exemptions`, copied into `Pending.exemptions` and named in the Pending words); anything else refuses. The rules file matches each name with a `NameMatcher` (a glob, exact names, or a full RE2 match), and a requiring rule whose arguments `fits` one of its exemptions (`gate.policy.arguments`, the one matching rule) is `none` | Cache; decide reach; know a gateway's metadata keys; widen access (an exemption only removes its own rule's approval step) |
 | `wait.core`, `wait.mcp` | principal, ticket, words; a wait id | the held outcome; a task only to a client that declared Tasks, read only by the principal that opened it (the attested principal header, on every message of the wait route; Approvals answers another's as unknown), and none with `wait.tasks: disabled` | Keep wait state; answer `tasks/update`; put wait ids in spans or logs; import `asyncio` in the core (it waits through the kernel's `Timeouts` port, which `serving.timeouts` implements) |
-| `approvals.app.requests` | a call reference, a requirement name | `request`; `claim`, the only spend | List, show or answer |
+| `approvals.app.requests` | a call reference, a requirement name | `request`; `claim`, the only spend | List, show or answer; accept params that still declare Tasks (`task-requested`) |
 | `approvals.app.waits` | open, await (and later cancel) a wait | wait ids, status streams | Open a wait on another principal's ticket |
 | `approvals.app.answers` | an authenticated surface's answer | an `Answer`, or an answer error | Accept an agents'-side credential |
 | `approvals.app.deadlines`, `delivery`, `audit` | the due index; committed events; `after=<id>` | ended deadlines; deliveries, pauses, dead letters; audit records | Poll; send arguments or words |
 | `approvals.edges.desk` | a browser session (OIDC code + PKCE, `acr_values`, `max_age`; checks `aud`, `azp`, `nonce`, `acr`, `auth_time`) | review pages; answers as the desk surface; push subscriptions to configured push origins only | Render agent words or arguments other than as escaped text (never in an attribute, URL or script); hide control or bidi characters (they show visibly) |
-| `config` | file, command | that command's typed view; every refusal listed | Resolve another command's secrets; call an identity provider |
+| `config` | file, command | that command's typed view; every refusal listed. `config.patterns` is the one importer of RE2 (`google-re2`): `FullMatch` (compiled at construction, refusing a pattern RE2 cannot compile or one setting the `i` flag) and the match-anything floor; the gate's view carries each rule's `NameMatcher`s and `ExemptionView`s (a whitelist with its patterns compiled) | Resolve another command's secrets; call an identity provider; match an operator pattern with Python's backtracking `re` |
 | `auth` | the registry; a bearer and, on a listener with `tls.client_ca`, the client certificate's DER leaf | one decision (entry, grants), used by both the gRPC interceptor and the ASGI guard; a bearer naming a different entry than the certificate refuses | Store a bearer in plain text |
 
 **Persistence:** one repository per aggregate: `Approval` (with its `Wait` entities and its answer, held as
@@ -124,8 +124,8 @@ when its retention ends (the foreign keys cascade); longer audit is the integrat
 
 | Step | From → to | What crosses | State written |
 |---|---|---|---|
-| 1 | gateway → `gate.mappings` → `kernel.calls` | body or params bytes, attested principal, route, attributes | — |
-| 2 | `gate.core` → `gate.policy` | principal, server, tool, arguments, attributes | — |
+| 1 | gateway → `gate.mappings` → `kernel.calls` | body or params bytes, attested principal, route | — |
+| 2 | `gate.core` → `gate.policy` | server, tool, arguments | — |
 | 3 | `gate.core` → `requests_client` → `app.requests` | `claim`, then `request` with the requirement | Approval, `opened` event |
 | 4 | `wait.mcp` → `app.waits` | principal (header), ticket, words | Wait, words |
 | 5 | `app.delivery` → channel | `approval.waiting` CloudEvent | cursor |
@@ -136,8 +136,8 @@ when its retention ends (the foreign keys cascade); longer audit is the integrat
   finds `params` with the span reader, and the digest and desk use the shown digest. The `ext_authz` mapping
   refuses any HTTP method but POST and a cut body, then hands the body to the core's one message rule
   (`gate.core.messages.classify_message`): a batch or anything but one JSON-RPC request or response is refused,
-  one `tools/call` reaches the checker, a lookalike of it is refused, and every other message passes. agentgateway
-  sends its hook `tools/call` alone, the same rule, except that it forwards a lookalike without asking.
+  one `tools/call` (by its exact name) reaches the checker, and every other message passes. agentgateway sends its
+  hook `tools/call` alone, the same rule.
 - **Contracts:** `proto/` holds `calls/v1` (the shared `Rejected` and `Refused`), `check/v1`, `requests/v1`, then
   `answers/v1`, `events/v1`, `audit/v1`. The proto package equals the directory equals the Python package
   (`tool_approvals.contract.check.v1`), so generated stubs import each other without rewriting. Stubs are
@@ -204,21 +204,21 @@ requested level. An identity provider that reuses an earlier ceremony for a high
 | Config | pydantic v2 (`extra="forbid"`) over `ruamel.yaml`'s safe loader, which refuses duplicate keys |
 | Telemetry | OpenTelemetry; no parameters, arguments, words or wait ids recorded |
 | Image, chart | One multi-arch image (non-root, read-only root, provenance and SBOM); a compose file and a Helm chart, the chart pushed as an OCI artifact by the release job and versioned from the tag |
-| Release | semantic-release on every merge to `main`: the version held by the tag (no manifest carries it), the notes on the GitHub Release and in `CHANGELOG.md` (the only file the release commits back), the image built from the tagged commit. `0.x` until the project is declared stable: a breaking change (marked `!`, which `buf breaking` against the last tag demands for contract changes) releases a minor version until then |
+| Release | semantic-release on every merge to `main`: the version held by the tag (no manifest carries it), the notes on the GitHub Release and in `CHANGELOG.md` (the only file the release commits back), the image built from the tagged commit. `0.x` until the project is declared stable: a breaking change (marked `!`, which `buf breaking` against the last tag demands for contract changes) releases a minor version until then. On 0.x a release may remove a contract field, reserving its number and name, and is marked breaking |
 
 ## Tests through the real artifact
 
 | Module | Proof |
 |---|---|
-| `kernel.calls` | Hypothesis: identity ignores `_meta` and changes with any argument byte; every refusal above; the span reader returns the exact params bytes under any insignificant whitespace and member order, in the params and in the envelope |
+| `kernel.calls` | Hypothesis: identity ignores `_meta` and changes with any argument byte; every refusal above; the span reader returns the exact params bytes under any insignificant whitespace and member order, in the params and in the envelope; every cut of a Tasks declaration, in either form, parses to the same identity and declares nothing; the postcondition refuses a wrong splice |
 | Pure cores | Fakes for their ports; every verdict and error |
-| Mappings | **One conformance suite, run through each adapter** (real agentgateway, real Envoy, a plain Check API caller over gRPC and JSON): the gate is the last processor (a fixture tool records the bytes it receives), exact bytes, attested server, gateway attributes, header replacement on the wait route, the agent's credentials kept from the gate, fail closed when the gate is stopped or slow. A case an adapter cannot express is skipped by name with its reason. The message rule and `ext_authz`'s classification table are also tested row by row as pure functions. A real listener proves an inbound deadline reaches Approvals less the reply reserve |
+| Mappings | **One conformance suite, run through each adapter** (real agentgateway, real Envoy, a plain Check API caller over gRPC and JSON): the gate is the last processor (a fixture tool records the bytes it receives), exact bytes, attested server, header replacement on the wait route, the agent's credentials kept from the gate, fail closed when the gate is stopped or slow. A case an adapter cannot express is skipped by name with its reason. The message rule and `ext_authz`'s classification table are also tested row by row as pure functions. A real listener proves an inbound deadline reaches Approvals less the reply reserve |
 | Check API, policy | The same golden cases over gRPC and JSON; OPA and an AuthZEN PDP as real images |
 | Store | Real Postgres: concurrent writers paused before commit never expose a later, lower id; an EVENTS wait past `lock_timeout` refuses; the waker and an event writer on one row do not deadlock; killing the channel-lock connection moves delivery with no cursor regression |
 | Desk | A scripted OIDC provider: too weak, too old, future `auth_time`, wrong `aud`, `azp` or `nonce` refused; a form token for another ticket, session or digest refused; hostile words and arguments (HTML, `javascript:` URLs, control and bidi characters) render as visible escaped text |
 | Answers API | Above-cap assurance, surface not allowed, digest mismatch, already answered, past deadline |
 | Channels | Order by id, at least once, pause, give-up; Web Push decrypted with test keys; a subscription outside the configured push origins refused |
-| Config | Refused: below the floor; a shared credential; an agents'-side entry granted a desk, answers or admin method; a bearer on a plaintext listener; a client-certificate entry granted more than check and `wait.call`, or one no listener asks for; a rule attribute an enabled adapter does not map; retention shorter than the give-up horizon; a duplicate YAML key |
+| Config | Refused: below the floor; a shared credential; an agents'-side entry granted a desk, answers or admin method; a bearer on a plaintext listener; a client-certificate entry granted more than check and `wait.call`, or one no listener asks for; a rule naming `principal` or `attributes`, or an adapter naming `attributes`; retention shorter than the give-up horizon; a duplicate YAML key |
 | End to end, chart | Compose with both gateways; `helm lint` and kubeconform, an install on kind only when the chart changes |
 
 ## Canonical shape and design rules

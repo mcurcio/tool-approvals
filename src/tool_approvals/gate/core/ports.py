@@ -7,6 +7,7 @@ from typing import Protocol
 
 from tool_approvals.kernel.names import Principal, RequirementName, ServerName, ToolName
 from tool_approvals.kernel.requests import CallRef, ClaimResult, RequestResult
+from tool_approvals.kernel.whitelists import Whitelist
 
 
 class GateRequests(Protocol):
@@ -25,19 +26,19 @@ class GatewayContext:
 
     principal: Principal  # the gateway's authentication of the agent, never the call body
     server: ServerName  # the gateway's route, never the call body
-    # Operator-named, gateway-neutral attributes: only the names an adapter's `attributes` map produced (or a
-    # Check API caller sent), each a string; read-only. Policy matches these names, never a gateway's keys.
-    attributes: Mapping[str, str]
     deadline: timedelta | None  # how long the gateway's hook still waits for the verdict; None: it sent none
+    # Whether the gateway can forward params other than the ones it received (`Pass.params`): a fact of each
+    # mapping (ext_mcp True, ext_authz False), the request's own field for the Check API; never operator config.
+    replaces_params: bool
 
 
 @dataclass(frozen=True, slots=True)
 class PolicyInput:
-    principal: Principal
+    """What policy decides on: the tool, never the agent. Who may call a tool is the gateway's authorization."""
+
     server: ServerName
     tool: ToolName
     arguments: Mapping[str, object]  # parsed, read-only
-    attributes: Mapping[str, str]  # the gateway attributes the mapping copied, opaque to the gate
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +48,11 @@ class NoApproval:
 
 @dataclass(frozen=True, slots=True)
 class Require:
+    """The call needs a yes under `requirement`. `exemptions`: the argument whitelists of the rule that decided,
+    any one of which would have let the call run without approval; empty for a policy that sets none."""
+
     requirement: RequirementName
+    exemptions: tuple[Whitelist, ...] = ()
 
 
 type PolicyVerdict = NoApproval | Require

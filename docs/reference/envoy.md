@@ -91,21 +91,6 @@ routes:
 The key (`server`) is `gate.ext_authz.server_key`; the value is the server name policy rules match. A route
 without it is refused (`unavailable`), as is a request without a principal at `principal_path`.
 
-## Gateway attributes for policy
-
-A policy rule can match values Envoy attested. Each one is named in `gate.ext_authz.attributes` with exactly one
-source: `metadata`, a filter's dynamic-metadata namespace then the keys down to a string (the namespace must be
-in `metadata_context_namespaces`), or `context_extension`, a key the route sets beside `server`:
-
-```yaml
-    attributes: # name: exactly one of metadata (filter name, then keys) or context_extension (a key)
-      tenant: { metadata: [envoy.filters.http.jwt_authn, payload, tenant] }
-      zone: { context_extension: zone }
-```
-
-The gate copies only the names listed; a source that is missing or not a string is left out, and a rule that reads
-it refuses the call as `unavailable` ([configuration](configuration.md#gate)).
-
 ## The gate's cluster
 
 The gate speaks gRPC over HTTP/2 with TLS, verified against the CA that signed `gate.ext_authz.listener`'s
@@ -154,18 +139,20 @@ rule it applies behind every gateway: it checks `tools/call` and nothing else.
 | `POST` of a client's JSON-RPC response (its answer to a server's request: sampling, elicitation, roots) | Passed |
 | `POST` of a single `tools/call` | Checked like any call, on the params' exact bytes ([the Check API](check-api.md#the-verdict)); on the wait route, passed without policy, with the attested principal header ([the wait route](#the-wait-route)) |
 | `POST` of a `notifications/*` method carrying an `id` (an MCP notification has none) | Refused (`malformed`) |
-| `POST` of a method that is not `tools/call` but reads as it once Unicode-normalised (NFKC), casefolded and stripped of whitespace and invisible format characters, with a confusable slash (fraction, division, fullwidth, big solidus, box-drawing diagonal) read as `/`: `Tools/call`, `tools/call `, `tools∕call` | Refused (`malformed`) |
-| `POST` of any other request or notification, whatever its method (`initialize`, `tools/list`, `tasks/*`, `ping`, one the server does not serve) | Passed, on every route; on the wait route with the attested principal header, as every message there |
+| `POST` of any other request or notification, whatever its method (`initialize`, `tools/list`, `tasks/*`, `ping`, one the server does not serve, and one that merely resembles `tools/call`: `Tools/call`, `tools/call `) | Passed, on every route; on the wait route with the attested principal header, as every message there |
 
-The rule is the gate's, not Envoy's, and is not configured: behind agentgateway, whose guardrail is sent
-`tools/call` alone, every other method passes too, a lookalike of `tools/call` included: agentgateway forwards
-whatever it does not itself read as `tools/call` without asking the gate, so only a server that matches method
-names exactly is safe behind it. `tasks/*` needs no check of its own: the gate refuses every
-`tools/call` that asks to run as a task (`task-requested`), so no task follows a call it let through, and a Wait
+The rule is the gate's, not Envoy's, and is not configured; it is the same behind agentgateway, whose guardrail is
+sent `tools/call` alone. Method names are an open, exact namespace: a method that only resembles `tools/call` is
+another method, and a server that folds method names breaks JSON-RPC's own rule. `tasks/*` needs no check of its
+own: the gate refuses every `tools/call` that asks to run as a task (`task-requested`), and behind Envoy every
+`tools/call` whose client capabilities need a cut (the Tasks extension, or a capability the protocol does not
+define) too, since ext_authz cannot change the body to cut them out
+([the capability table](../design/core-tasks-exemptions.md#capability-not-a-rule)); so no task follows a call it let
+through, and a Wait
 Task is read only by the principal that opened it, at the wait server ([MCP Tasks](wait.md#mcp-tasks)), from the
 principal header the gate sets on every message of the wait route. A refusal answers the request's
 own `id` when the gate could read one, and `null` when it could read no message. A refused notification (a
-message with a `method` and no `id`, whatever refused it: a checked `tools/call` or a lookalike of one) is
+message with a `method` and no `id`, whatever refused it: a checked `tools/call`, say) is
 answered as MCP's Streamable HTTP transport asks: HTTP 400, its JSON-RPC error carrying no `id` member. A route that names no server, or a request with no principal at `principal_path`, is
 refused (`unavailable`) before any of these.
 

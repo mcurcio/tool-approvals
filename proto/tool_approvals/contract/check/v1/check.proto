@@ -11,14 +11,17 @@ service CheckService {
 }
 
 message CheckRequest {
+  reserved 4;
+  reserved "gateway_attributes";
   // The gateway's authentication of the agent, never the call body.
   string principal = 1;
   // The gateway's route, never the call body.
   string server = 2;
-  // The exact JSON-RPC params bytes the gateway will forward.
+  // The exact JSON-RPC params bytes of the call; the gateway forwards them unchanged, except on
+  // pass_with_params, where it forwards forward_params in their place.
   bytes params = 3;
-  // Opaque, from the gateway's own metadata (policy input).
-  map<string, string> gateway_attributes = 4;
+  // The caller can forward params other than the ones it sent (pass_with_params). Default false.
+  bool replaces_params = 5;
 }
 
 message CheckResponse {
@@ -30,12 +33,18 @@ message CheckResponse {
     Unavailable unavailable = 5;
     QueueFull queue_full = 6;
     // 8 is the executor's verdict (the gated call returned as a Task), unused until then.
+    PassWithParams pass_with_params = 9;
   }
-  // What the agent is told; empty only for pass.
+  // What the agent is told; empty for pass and pass_with_params.
   string agent_text = 7;
 }
 
 message Pass {}
+
+// Forward the call with forward_params replacing the params span; only when the request set replaces_params.
+message PassWithParams {
+  bytes forward_params = 1;
+}
 
 message Unavailable {}
 

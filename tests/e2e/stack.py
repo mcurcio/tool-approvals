@@ -55,10 +55,6 @@ WAIT_SERVER: Final = "approvals-wait"  # wait_route.server
 PRINCIPAL_HEADER: Final = "x-approvals-principal"
 PRINCIPAL_KEY: Final = "principal"  # gate.ext_mcp.principal_key
 SERVER_KEY: Final = "server"  # gate.ext_authz.server_key
-# The one gateway attribute the stack maps (conformance case 12): the attested principal again, under another name
-# and from its own source in each mapping, so a rule can match on it. Every gateway attests it on every call.
-CALLER_ATTRIBUTE: Final = "caller"
-ATTRIBUTE_GATED: Final = "-attribute-gated"  # a principal ending so needs approval on TOOL_SERVERS[1] (`notes`)
 DRAIN: Final = "1s"  # each service's stop drain: no load balancer to move away here, so the shortest there is
 # gate.ext_authz.hook_timeout, and Envoy's raised timeout: agentgateway's own fixed 10 s for its processors, so a
 # gate slower than both hooks needs one delay. Above the gate's check budget (5 s), as `config check` demands.
@@ -305,11 +301,7 @@ def render(  # noqa: PLR0913 (every setting a case varies)
     agw = agentgateway.config(
         servers={name: f"http://echo:{ECHO_PORT}{envoy.mcp_path(name)}" for name in TOOL_SERVERS},
         agents=agents_jwt,
-        guardrail=(
-            (Hook(*ext_mcp, ca_file=ca, bearer=hook_bearer), PRINCIPAL_KEY, {CALLER_ATTRIBUTE: "jwt.sub"})
-            if guardrails
-            else None
-        ),
+        guardrail=((Hook(*ext_mcp, ca_file=ca, bearer=hook_bearer), PRINCIPAL_KEY) if guardrails else None),
         wait=wait,
         waiter_audience=WAITER_AUDIENCE,
     )
@@ -410,7 +402,6 @@ def _service_config(
                 "listener": listener(GATE_EXT_MCP_PORT),
                 "principal_key": PRINCIPAL_KEY,
                 "exposed_wait_tool": exposed_wait_tool,
-                "attributes": {CALLER_ATTRIBUTE: [CALLER_ATTRIBUTE]},
             },
             "ext_authz": {
                 "listener": listener(GATE_EXT_AUTHZ_PORT),
@@ -418,17 +409,11 @@ def _service_config(
                 "principal_path": [envoy.JWT_FILTER, envoy.JWT_PAYLOAD_KEY, "sub"],
                 "server_key": SERVER_KEY,
                 "exposed_wait_tool": exposed_wait_tool,
-                "attributes": {CALLER_ATTRIBUTE: {"metadata": [envoy.JWT_FILTER, envoy.JWT_PAYLOAD_KEY, "sub"]}},
             },
             "policy": {
                 "kind": "rules",
                 "rules": [
                     {"server": TOOL_SERVERS[0], "tool": GATED_TOOL, "require": REQUIREMENT},
-                    {
-                        "server": TOOL_SERVERS[1],
-                        "attributes": {CALLER_ATTRIBUTE: f"*{ATTRIBUTE_GATED}"},
-                        "require": REQUIREMENT,
-                    },
                 ],
                 "default": "none",
             },
@@ -625,8 +610,7 @@ def check_api_gateways(  # noqa: PLR0913 (one caller's whole addressing)
     *, json_url: str, grpc_target: str, bearer: str, ca: Path, echo_url: str, echo: EchoTool
 ) -> tuple[CheckApiGateway, CheckApiGateway]:
     """A plain Check API caller over JSON (POST `json_url`) and one over gRPC (`grpc_target`), both over TLS with
-    the `check-client` bearer, each attesting the principal as CALLER_ATTRIBUTE too, as the gateways do, and
-    forwarding a passed call to the echo tool at `echo_url`."""
+    the `check-client` bearer, and forwarding a passed call to the echo tool at `echo_url`."""
     certificate = ca.read_bytes()
 
     def metadata(with_bearer: bool) -> dict[str, str]:
@@ -664,7 +648,6 @@ def check_api_gateways(  # noqa: PLR0913 (one caller's whole addressing)
             binding,
             ask=over_json if binding == "json" else over_grpc,
             tool_url_of=lambda server: f"{echo_url}{envoy.mcp_path(server)}",
-            attributes_of=lambda principal: {CALLER_ATTRIBUTE: principal},
             received=lambda: len(echo.received()),
         )
 

@@ -7,7 +7,8 @@ default. Rules between sections live in `config.checks`.
 """
 
 import re
-from collections.abc import Iterator, Mapping
+import unicodedata
+from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
 from typing import Annotated, ClassVar, Final, Literal, NamedTuple, Protocol, Self
@@ -19,14 +20,18 @@ from pydantic import (
     Field,
     StrictBool,
     StrictInt,
+    StrictStr,
     StringConstraints,
+    TypeAdapter,
     field_validator,
     model_validator,
 )
 
+from tool_approvals.config.patterns import compile_pattern
 from tool_approvals.kernel.methods import Method
 from tool_approvals.kernel.names import AssuranceName, RequirementName, SurfaceName
 from tool_approvals.kernel.requirements import AssuranceLevel, Floor, GroupRef, Requirement, SurfaceRule
+from tool_approvals.kernel.whitelists import value_of
 
 NO_APPROVAL: Final = "none"  # a policy rule's `require` (or the default) asking for no approval
 DEFAULT_PATTERN: Final = "*"
@@ -220,10 +225,6 @@ class CheckApi(Section):
     exposed_wait_tool: Text
 
 
-# A key path into a gateway's metadata: one or more keys, each descending into the struct the one before names.
-KeyPath = Annotated[tuple[Text, ...], Field(min_length=1)]
-
-
 class PackageExtra(NamedTuple):
     """An optional dependency a section needs installed: the package extra, and a module it provides."""
 
@@ -242,9 +243,6 @@ class GatewayAdapter(Protocol):
     @property
     def hook_timeout(self) -> timedelta: ...
 
-    @property
-    def attributes(self) -> Mapping[str, object]: ...
-
 
 class ExtMcp(Section):
     needs: ClassVar[PackageExtra | None] = None  # agentgateway's types ship in the package
@@ -252,22 +250,6 @@ class ExtMcp(Section):
     hook_timeout: Duration = timedelta(seconds=10)
     principal_key: Text
     exposed_wait_tool: Text
-    # Each gateway attribute policy may read, by name: its key path into the processor's metadata_context.
-    attributes: dict[Text, KeyPath] = {}
-
-
-class ExtAuthzAttribute(Section):
-    """Where one gateway attribute is read from in Envoy's CheckRequest: a string in the dynamic metadata, or a
-    route's context_extensions entry."""
-
-    metadata: Annotated[tuple[Text, ...], Field(min_length=2)] | None = None  # the filter name, then keys
-    context_extension: Text | None = None
-
-    @model_validator(mode="after")
-    def _exactly_one(self) -> Self:
-        if (self.metadata is None) == (self.context_extension is None):
-            raise ValueError("an ext_authz attribute names exactly one of metadata or context_extension")
-        return self
 
 
 class ExtAuthz(Section):
@@ -277,15 +259,123 @@ class ExtAuthz(Section):
     principal_path: Annotated[tuple[Text, ...], Field(min_length=2)]  # the filter name, then one or more keys
     server_key: Text = "server"
     exposed_wait_tool: Text
-    attributes: dict[Text, ExtAuthzAttribute] = {}  # each gateway attribute policy may read, by name
+
+
+class RegexName(Section):
+    """A name matcher's `{regex: ...}`: an RE2 pattern matched against the whole name (`config.patterns`)."""
+
+    regex: Text
+
+    @field_validator("regex")
+    @classmethod
+    def _compiles(cls, source: str) -> str:
+        compile_pattern(source)  # PatternError, a ValueError: does not compile under RE2, or sets the i flag
+        return source
+
+
+type _Names = Annotated[tuple[Text, ...], Field(min_length=1)]
+_GLOB: Final = TypeAdapter(Text)
+_NAMES: Final = TypeAdapter(_Names)
+
+
+def _name_matcher(value: object) -> object:
+    """The one form `value`'s shape names, validated as that form alone, so a problem names its own key and not
+    every form the union holds."""
+    if isinstance(value, str):
+        return _GLOB.validate_python(value)
+    if isinstance(value, list | tuple):
+        return _NAMES.validate_python(value)
+    if isinstance(value, dict):
+        return RegexName.model_validate(value)
+    if isinstance(value, RegexName):
+        return value
+    raise ValueError("a name matcher is a glob, a list of names or {regex: PATTERN}")
+
+
+# What `server` and `tool` hold: a glob (fnmatch, case-sensitive), a list of exact names, or
+# `{regex: ...}`. On an exempting rule, only a list or a regex (config.checks).
+type NameMatcherField = Annotated[Text | _Names | RegexName, BeforeValidator(_name_matcher)]
+
+
+class Argument(Section):
+    """One argument an exempted call may carry: exactly one of `values` (strings, integers and booleans, each
+    accepted only as itself: same JSON type and value) or `regex` (a string matching in full), and whether it may
+    be left out."""
+
+    values: Annotated[tuple[StrictStr | StrictInt | StrictBool, ...], Field(min_length=1)] | None = None
+    regex: Text | None = None
+    optional: StrictBool = False
+
+    @field_validator("values")
+    @classmethod
+    def _listable(cls, values: tuple[str | int | bool, ...] | None) -> tuple[str | int | bool, ...] | None:
+        if values is None:
+            return None
+        if any(isinstance(value, str) and "\0" in value for value in values):
+            raise ValueError("a string holds NUL")
+        tagged = [value_of(value) for value in values]
+        if len(set(tagged)) != len(tagged):
+            raise ValueError("a value is listed twice")
+        return values
+
+    @field_validator("regex")
+    @classmethod
+    def _compiles(cls, source: str | None) -> str | None:
+        if source is not None:
+            compile_pattern(source)  # PatternError, a ValueError
+        return source
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> Self:
+        if (self.values is None) == (self.regex is None):
+            raise ValueError("give exactly one of values and regex")
+        return self
+
+
+_FORMAT: Final = "Cf"  # invisible format characters (zero-width space and joiners, the byte-order mark, soft hyphen)
+
+
+def key_fold(text: str) -> str:
+    """NFKC, casefold, NFKC again, then every character of Unicode category Cf removed."""
+    folded = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", text).casefold())
+    return "".join(char for char in folded if unicodedata.category(char) != _FORMAT)
+
+
+def _plain(name: str) -> bool:
+    """Whether an argument name is neither empty nor padded with whitespace."""
+    return bool(name) and name == name.strip()
+
+
+class Exemption(Section):
+    """One argument whitelist: every argument an exempted call may carry, by exact name."""
+
+    arguments: dict[Text, Argument]
+
+    @field_validator("arguments", mode="before")
+    @classmethod
+    def _plain_names(cls, value: object) -> object:
+        if isinstance(value, dict) and any(isinstance(name, str) and not _plain(name) for name in value):
+            raise ValueError("an argument name is empty or padded")
+        return value
+
+    @field_validator("arguments")
+    @classmethod
+    def _distinct_under_the_key_fold(cls, arguments: dict[str, Argument]) -> dict[str, Argument]:
+        seen: dict[str, str] = {}
+        for name in arguments:
+            if (first := seen.setdefault(key_fold(name), name)) != name:
+                raise ValueError(f"{first!r} and {name!r} are the same name under the key fold")
+        return arguments
 
 
 class Rule(Section):
-    principal: Text = DEFAULT_PATTERN
-    server: Text = DEFAULT_PATTERN
-    tool: Text = DEFAULT_PATTERN
-    attributes: dict[Text, Text] = {}  # gateway attribute name → case-sensitive pattern; every one must match
+    """A policy rule. It targets tools, never agents: who may call a tool is the gateway's authorization."""
+
+    server: NameMatcherField = DEFAULT_PATTERN
+    tool: NameMatcherField = DEFAULT_PATTERN
     require: Text  # a requirement's name, or NO_APPROVAL
+    # Argument whitelists: a call this requiring rule matches that fits any one runs without approval.
+    no_approval_when: Annotated[tuple[Exemption, ...], Field(min_length=1)] | None = None
 
 
 class Policy(Section):

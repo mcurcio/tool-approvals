@@ -45,7 +45,8 @@ def _step(node: Any, part: str) -> tuple[Any, Any]:
 
 def _edit(document: Any, case: Mapping[str, Any]) -> Any:
     edited = copy.deepcopy(document)
-    for path, value in case.get("set", {}).items():
+    for path, shared in case.get("set", {}).items():
+        value = copy.deepcopy(shared)  # a YAML alias is one object across cases: never edit it in place
         *parents, last = path.split(".")
         node = edited
         for part in parents:
@@ -101,14 +102,6 @@ def test_refused(case: Mapping[str, Any], tmp_path: Path) -> None:
 def test_a_lock_timeout_of_a_quarter_of_the_check_budget_passes(tmp_path: Path) -> None:
     case = {"set": {"approvals.database.lock_timeout": "2s", "gate.check_budget": "8s"}}
     load(_write(tmp_path, _edit(_yaml().load(EXAMPLE), case)))
-
-
-def test_a_rule_attribute_with_only_the_check_api_enabled_passes(tmp_path: Path) -> None:
-    # The Check API's caller sends its own gateway_attributes, so no mapping needs to map the rule's tenant.
-    case = {"delete": ["gate.ext_mcp", "gate.ext_authz"]}
-    cfg = load(_write(tmp_path, _edit(_yaml().load(EXAMPLE), case)))
-    assert cfg.gate is not None
-    assert cfg.gate.policy.rules[1].attributes == {"tenant": "blue"}
 
 
 def test_an_integrated_surface_need_not_bind_the_digest(tmp_path: Path) -> None:
@@ -183,3 +176,31 @@ def test_config_check_resolves_no_secret(tmp_path: Path, monkeypatch: pytest.Mon
     for name in EXAMPLE_ENV:
         monkeypatch.delenv(name, raising=False)
     assert main(["--config", str(EXAMPLE), "config", "check"]) == EXIT_OK
+
+
+# The exempting rule the refusal cases start from: deploy on builds, unasked with mode dry-run.
+_EXEMPTING: Mapping[str, Any] = {
+    "server": ["builds"],
+    "tool": ["deploy"],
+    "require": "reviewed",
+    "no_approval_when": [{"arguments": {"mode": {"values": ["dry-run"]}}}],
+}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"gate.policy.rules.3.server": {"regex": "builds(-[a-z]+)?"}},
+        # The floor applies only on an exempting rule: elsewhere a broad regex is a choice, not an exemption.
+        {"gate.policy.rules.0.tool": {"regex": ".*"}},
+        # Some listed pairs left to the rule itself: it can apply, so it loads.
+        {"gate.policy.rules.3.server": ["files"], "gate.policy.rules.3.tool": ["delete_a", "deploy"]},
+    ],
+    ids=["as written", "server regex", "broad regex elsewhere", "partly decided"],
+)
+def test_an_exempting_rule_loads(changes: Mapping[str, Any], tmp_path: Path) -> None:
+    case = {"set": {"gate.policy.rules.3": copy.deepcopy(dict(_EXEMPTING)), **changes}}
+    cfg = load(_write(tmp_path, _edit(_yaml().load(EXAMPLE), case)))
+    assert cfg.gate is not None
+    assert cfg.gate.policy.rules[-1].no_approval_when is not None

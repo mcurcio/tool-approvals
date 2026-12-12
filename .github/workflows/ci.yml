@@ -73,6 +73,14 @@ jobs:
             echo "$latest has no buf.yaml: nothing released to break."
             exit 0
           fi
+          # One-time exception (docs/design/core-tasks-exemptions.md §9): the release after v0.8.1 removes Check API
+          # field 4 (gateway_attributes), its number and name reserved. Only that file's deletions are let through,
+          # and only when the number and name are reserved; the map field's entry message goes with it. The branch
+          # never runs once a later tag exists, and is then deleted.
+          if [ "$latest" = "v0.8.1" ]; then
+            npx --no-install buf breaking --against ".git#tag=$latest" --config '{"version":"v2","modules":[{"path":"proto"}],"breaking":{"use":["FILE","FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED","FIELD_NO_DELETE_UNLESS_NAME_RESERVED"],"ignore_only":{"FIELD_NO_DELETE":["proto/tool_approvals/contract/check/v1/check.proto"],"MESSAGE_NO_DELETE":["proto/tool_approvals/contract/check/v1/check.proto"]}}}'
+            exit 0
+          fi
           npx --no-install buf breaking --against ".git#tag=$latest"
       # The compose file's schema (no daemon needed; tests/chart/test_compose.py checks what it runs).
       - run: docker compose -f deploy/compose/compose.yaml config --quiet

@@ -23,7 +23,6 @@ from tests.e2e.clients import HttpMcpGateway
 from tests.e2e.hook_recorder import HookCall
 from tests.e2e.modern import ModernMcp, modern_client, result_text
 from tests.e2e.stack import (
-    ATTRIBUTE_GATED,
     EXT_AUTHZ_TIMEOUT,
     GATED_TOOL,
     PRINCIPAL_HEADER,
@@ -46,8 +45,7 @@ from tool_approvals.kernel.calls import (
 from tool_approvals.kernel.requests import TicketError
 from tool_approvals.wait.core.wording import refusal
 
-GATED_SERVER, OTHER_SERVER = TOOL_SERVERS  # GATED_TOOL needs approval on `files`; any call on `notes` from a
-# principal ending ATTRIBUTE_GATED does too (the gateway attribute rule of case 12)
+GATED_SERVER, OTHER_SERVER = TOOL_SERVERS  # GATED_TOOL needs approval on `files`; nothing on `notes` does
 APPROVING_ACR: Final = "2"  # the requirement's minimum level (passkey)
 RECORDED: Final = 303  # the desk's answer, recorded (Post/Redirect/Get)
 # Odd whitespace, escapes, an escaped solidus, non-ASCII and a zero-width space, a number with a trailing zero.
@@ -179,27 +177,48 @@ async def case_5_principal_header_reaches_no_tool_and_wait_sees_the_attested(
     assert own.structured == {"state": "used"}, own
 
 
-async def case_6_a_tasks_declaring_call_is_rejected(st: Stack, gateway: GatewayUnderTest) -> None:
+async def case_6_a_tasks_declaration_is_cut_or_refused(st: Stack, gateway: GatewayUnderTest) -> None:
+    """The Tasks rule, the same in the core for every gateway, its outcome set by whether the gateway can replace
+    params. agentgateway can (`mutated`): a declaring call is an ordinary gated call whose declaration never reaches
+    the tool, and a Wait Task still opens and is read. Envoy's ext_authz cannot, nor can a Check API caller that does
+    not set `replaces_params`: the call is rejected before any Approval."""
     principal = f"{gateway.name}-6"
     before = len(st.echo.received())
-    if gateway.name == "agentgateway":
-        # On the 2026-07-28 protocol a request declares its capabilities, and the declaration reaches the gate.
-        modern = modern_client(gateway, st.agents, principal, tasks=True)
-        result = await modern.call_tool(agentgateway.tool_name(GATED_SERVER, GATED_TOOL), {})
-        assert result_text(result) == rejected_words(RejectReason.TASK_REQUESTED), result
-        # On the handshake-era protocols agentgateway rewrites `_meta`'s client capabilities to {} (and drops a
-        # 2025-11-25 `task` member) before any processor, so neither the gate nor the tool, which get the same
-        # params (case 3), sees a task asked for: the call is an ordinary gated call.
-        handshake_era = f"{principal}-handshake-era"
-        ticket_of(await gateway.call(handshake_era, GATED_SERVER, GATED_TOOL, b"{}", meta=TASKS_META))
-        sent = st.ext_mcp_hook.received()[-1].request
-        assert sent is not None
-        assert not declares_tasks(json.loads(sent.mcp_request).get("_meta")), sent
-    else:
+    if gateway.name != "agentgateway":
         outcome = await gateway.call(principal, GATED_SERVER, GATED_TOOL, b"{}", meta=TASKS_META)
         assert is_rejected(outcome, RejectReason.TASK_REQUESTED), outcome
-    assert await st.store.tickets(principal) == []
-    assert len(st.echo.received()) == before
+        assert await st.store.tickets(principal) == []
+        assert len(st.echo.received()) == before
+        return
+    # On the 2026-07-28 protocol a request declares its capabilities, and the declaration reaches the gate.
+    modern = modern_client(gateway, st.agents, principal, tasks=True)
+    tool = agentgateway.tool_name(GATED_SERVER, GATED_TOOL)
+    arguments: dict[str, object] = {"n": 6}
+    pending = await modern.call_tool(tool, arguments)
+    ticket = ticket_of(CallOutcome(ran=False, code=None, text=result_text(pending), structured=None))
+    sent = st.ext_mcp_hook.received()[-1].request
+    assert sent is not None
+    assert declares_tasks(json.loads(sent.mcp_request)["_meta"]), sent
+    assert isinstance(gateway, HttpMcpGateway), gateway
+    waiting = modern_client(gateway, st.agents, principal, tasks=True, server=WAIT_SERVER)
+    task = await waiting.call_tool(gateway.tool_of(WAIT_SERVER, "approval_wait"), {"ticket": ticket})
+    assert (task["resultType"], task["status"]) == ("task", "working"), task
+    assert (await waiting.get_task(task["taskId"]))["status"] == "working"
+    assert await st.desk.answer(ticket, "approve", acr=APPROVING_ACR) == RECORDED
+    ran = await modern.call_tool(tool, arguments)
+    assert result_text(ran).startswith(f"{GATED_SERVER}/{GATED_TOOL} received"), ran
+    assert len(st.echo.received()) == before + 1
+    received = st.echo.received()[-1]
+    assert (received.tool, received.declares_tasks) == (GATED_TOOL, False), received
+    assert await st.store.tickets(principal) == [ticket]
+    # On the handshake-era protocols agentgateway rewrites `_meta`'s client capabilities to {} (and drops a
+    # 2025-11-25 `task` member) before any processor, so neither the gate nor the tool, which get the same params
+    # (case 3), sees a declaration: the call is an ordinary gated call, passed as received.
+    handshake_era = f"{principal}-handshake-era"
+    ticket_of(await gateway.call(handshake_era, GATED_SERVER, GATED_TOOL, b"{}", meta=TASKS_META))
+    sent = st.ext_mcp_hook.received()[-1].request
+    assert sent is not None
+    assert not declares_tasks(json.loads(sent.mcp_request).get("_meta")), sent
 
 
 async def case_7_the_hook_runs_over_tls_with_the_bearer(st: Stack, gateway: GatewayUnderTest) -> None:
@@ -341,19 +360,6 @@ async def case_11_envoy_checks_tools_call_alone(st: Stack, gateway: GatewayUnder
     assert read["status"] == "working", read
 
 
-async def case_12_gateway_attributes_reach_policy(st: Stack, gateway: GatewayUnderTest) -> None:
-    """Each gateway attests `caller` (the stack maps it from its own source in each mapping); the rule on `notes`
-    gates a caller ending ATTRIBUTE_GATED, so the same call needs approval for one principal and runs for another."""
-    gated, free = f"{gateway.name}-12{ATTRIBUTE_GATED}", f"{gateway.name}-12"
-    ticket = ticket_of(await gateway.call(gated, OTHER_SERVER, "echo", b'{"n":12}'))
-    stored = await st.store.approval(ticket)
-    assert stored is not None
-    assert (stored.principal, stored.server, stored.tool) == (gated, OTHER_SERVER, "echo")
-    ran = await gateway.call(free, OTHER_SERVER, "echo", b'{"n":12}')
-    assert ran.ran, ran
-    assert await st.store.tickets(free) == []
-
-
 async def case_13_agent_credentials_never_reach_the_gate(st: Stack, gateway: GatewayUnderTest) -> None:
     """The agent's Authorization and Cookie headers never reach the gate's hook: agentgateway's
     `requestHeaders.disallowed`, Envoy's ext_authz `disallowed_headers`. Both gateways' JWT checks already strip
@@ -418,7 +424,6 @@ GOLDEN: Final[tuple[tuple[str, str, str, bytes, str], ...]] = (
         b'{"name":"delete_file","arguments":{"a":"' + b"x" * MAX_PARAMS_BYTES + b'"}}',
         "rejected",
     ),
-    ("gated by an attribute", ATTRIBUTE_GATED, OTHER_SERVER, b'{"name":"echo"}', "pending"),
     # The wait server's route: pass without policy, as through every adapter, even for params rejected elsewhere.
     ("the wait route", "", WAIT_SERVER, b'{"name":"approval_wait","arguments":{},"task":{}}', "pass"),
 )

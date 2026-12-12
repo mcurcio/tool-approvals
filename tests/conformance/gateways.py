@@ -52,7 +52,7 @@ class CheckApiGateway:
     """A plain Check API caller standing in for a gateway: for each tools/call it asks the gate's Check API (over
     `binding`, "json" or "grpc", TLS with its registry bearer) and only on `pass` forwards the call itself, the same
     params bytes, to the echo tool's route for the server (`tool_url_of`). It attests the principal as the Check
-    API's `principal` and each gateway attribute (`attributes_of(principal)`) as `gateway_attributes`. A refusal
+    API's `principal`. A refusal
     reaches the agent as the verdict's name (and ticket) with the gate's agent_text, as Envoy's deny body carries
     them, without its JSON-RPC code. A caller with no answer from the gate fails closed: `ran` False."""
 
@@ -62,7 +62,6 @@ class CheckApiGateway:
         *,
         ask: Callable[[check_pb2.CheckRequest, bool], Awaitable[check_pb2.CheckResponse | None]],
         tool_url_of: Callable[[str], str],
-        attributes_of: Callable[[str], Mapping[str, str]],
         received: Callable[[], int],
     ) -> None:
         """`ask(request, with_bearer)`: the gate's answer, or None when it refused the caller itself (no bearer)
@@ -71,16 +70,13 @@ class CheckApiGateway:
         self.binding = binding
         self._ask = ask
         self._tool_url_of = tool_url_of
-        self._attributes_of = attributes_of
         self._received = received
 
     async def check(
         self, principal: str, server: str, params: bytes, *, with_bearer: bool = True
     ) -> check_pb2.CheckResponse | None:
         """The gate's answer to one CheckRequest, as this caller sends it."""
-        request = check_pb2.CheckRequest(
-            principal=principal, server=server, params=params, gateway_attributes=dict(self._attributes_of(principal))
-        )
+        request = check_pb2.CheckRequest(principal=principal, server=server, params=params)
         return await self._ask(request, with_bearer)
 
     async def call(  # noqa: PLR0913 (the frozen page's signature)
