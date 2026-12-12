@@ -26,7 +26,24 @@ def test_a_pattern_re2_cannot_compile_is_refused(source: str) -> None:
     assert str(refused.value) == "does not compile under RE2"
 
 
-@pytest.mark.parametrize("source", ["(?i)k", "(?i:k)", "a(?si)b", "(?im-s)x", "(?:a|(?i)b)"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "(?i)k",
+        "(?i:k)",
+        "a(?si)b",
+        "(?im-s)x",
+        "(?:a|(?i)b)",
+        # A `-` takes the next character as a range's end, even a `[`: `0-[` is a range, `:alpha:` literal text,
+        # and the first `]` closes the class, so the `(?i)` after it is a flag group.
+        "[0-[:alpha:]-(?i)staging",
+        "[:-[:alpha:](?i)k",
+        "[--[:alpha:](?i)k",
+        r"[\x30-[:alpha:](?i)k",
+        r"[\x{30}-[:alpha:](?i)k",
+        r"[\060-[:alpha:](?i)k",
+    ],
+)
 def test_a_pattern_setting_the_i_flag_is_refused(source: str) -> None:
     with pytest.raises(PatternError) as refused:
         compile_pattern(source)
@@ -47,6 +64,9 @@ def test_a_pattern_setting_the_i_flag_is_refused(source: str) -> None:
         "[^](?i)]",
         r"[\](?i)]",  # an escaped `]` does not end the class
         r"\Q(?i)",  # an unterminated \Q quotes to the end
+        "[[:alpha:]-[:digit:](?i)]",  # a POSIX class where an item starts, then `-` and another one
+        "[a-z[:alpha:](?i)]",
+        "[[:alpha:]-(?i)]",
     ],
 )
 def test_i_as_literal_text_or_cleared_is_not_case_folding(source: str) -> None:

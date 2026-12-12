@@ -121,20 +121,41 @@ def _sets_case_fold(source: str) -> bool:
 
 
 def _class_end(source: str, start: int) -> int:
-    """The index after the character class opening at `start`: a `]` first (or after `^`) is literal, escapes are
-    skipped, and a POSIX class `[:name:]` inside it is stepped over whole."""
-    index = start + 1
+    """The index after the character class opening at `start`, read item by item as RE2's parser reads it: a `]`
+    first (or after `^`) is literal; a POSIX class `[:name:]` is an item only where an item starts; any other item is
+    one character (an escape whole), or a range `lo-hi` where a `-` not followed by `]` takes the next character as
+    `hi`, even a `[` (so `[0-[:alpha:]` is the range `0-[`, then literal text, then the closing `]`)."""
+    index, length = start + 1, len(source)
     if source.startswith("^", index):
         index += 1
-    if source.startswith("]", index):
-        index += 1
-    while index < len(source):
-        if source[index] == "\\":
-            index += 2
-        elif source.startswith("[:", index) and (close := source.find(":]", index + 2)) >= 0:
+    first = True
+    while index < length and (source[index] != "]" or first):
+        first = False
+        if source.startswith("[:", index) and (close := source.find(":]", index + 2)) >= 0:
             index = close + 2
-        elif source[index] == "]":
-            return index + 1
-        else:
-            index += 1
-    return index
+            continue
+        index = _class_character_end(source, index)
+        if index + 1 < length and source[index] == "-" and source[index + 1] != "]":
+            index = _class_character_end(source, index + 1)
+    return index + 1 if index < length else index
+
+
+def _class_character_end(source: str, index: int) -> int:
+    """The index after the one class character at `index`: a plain character, or an escape whole (`\\x41`,
+    `\\x{...}`, `\\p{...}`, `\\pN`, an octal `\\0..` of up to three digits)."""
+    if source[index] != "\\" or index + 1 >= len(source):
+        return index + 1
+    kind = source[index + 1]
+    if kind in "xpP" and source.startswith("{", index + 2):
+        close = source.find("}", index + 3)
+        return len(source) if close < 0 else close + 1
+    if kind == "x":
+        return index + 4
+    if kind in "pP":
+        return index + 3
+    if kind in "01234567":
+        end = index + 2
+        while end < min(index + 4, len(source)) and source[end] in "01234567":
+            end += 1
+        return end
+    return index + 2

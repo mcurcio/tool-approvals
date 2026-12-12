@@ -442,6 +442,39 @@ def test_every_rebuild_parses_with_the_same_identity_and_needs_no_further_cut(pa
 
 
 @pytest.mark.parametrize(
+    "extensions",
+    [
+        pytest.param({"io.modelcontextprotocol/tasks": {}}, id="object"),
+        pytest.param(["io.modelcontextprotocol/tasks"], id="list"),
+    ],
+)
+def test_the_wait_servers_reader_sees_a_tasks_declaration(extensions: object) -> None:
+    assert declares_tasks({_CAPS: {"extensions": extensions}})
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        pytest.param({_CAPS: {"extensions": {"io.modelcontextprotocol/Tasks": {}}}}, id="case"),
+        pytest.param({_CAPS: {"extensions": {"IO.MODELCONTEXTPROTOCOL/TASKS": {}}}}, id="upper"),
+        pytest.param({_CAPS: {"extensions": {"io.modelcontextprotocol\u2215tasks": {}}}}, id="slash"),
+        pytest.param({_CAPS: {"extensions": {" io.modelcontextprotocol/tasks": {}}}}, id="space"),
+        pytest.param({_CAPS: {"extensions": ["io.modelcontextprotocol/Tasks"]}}, id="list case"),
+        pytest.param({_CAPS: {"Extensions": {"io.modelcontextprotocol/tasks": {}}}}, id="key case"),
+        pytest.param(
+            {"io.modelcontextprotocol/ClientCapabilities": {"extensions": {"io.modelcontextprotocol/tasks": {}}}},
+            id="meta case",
+        ),
+        pytest.param({_CAPS: {"extensions": "io.modelcontextprotocol/tasks"}}, id="string"),
+        pytest.param([_CAPS], id="not an object"),
+    ],
+)
+def test_the_wait_servers_reader_compares_exact_keys(meta: object) -> None:
+    # Signals carry precise keys: a look-alike of the Tasks id, or of a key on the way to it, declares nothing.
+    assert not declares_tasks(meta)
+
+
+@pytest.mark.parametrize(
     "params",
     [
         pytest.param(b"", id="empty"),
