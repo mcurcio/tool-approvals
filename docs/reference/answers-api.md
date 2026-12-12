@@ -7,7 +7,8 @@ registry credential, vouching for who answered and how strongly they signed in, 
 The desk keeps the same rules in process; nothing here is looser than the desk.
 
 The schema is [`proto/tool_approvals/contract/answers/v1/answers.proto`](../../proto/tool_approvals/contract/answers/v1/answers.proto).
-`buf breaking` runs against the last release in CI, so v1 changes only by adding.
+`buf breaking` runs against the last release in CI, so v1 changes by adding; while the project is on 0.x a release may
+also remove a field, reserving its number and name, and is marked breaking.
 
 ## What counts as an answer
 

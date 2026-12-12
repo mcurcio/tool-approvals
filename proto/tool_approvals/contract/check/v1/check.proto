@@ -11,6 +11,8 @@ service CheckService {
 }
 
 message CheckRequest {
+  reserved 4;
+  reserved "gateway_attributes";
   // The gateway's authentication of the agent, never the call body.
   string principal = 1;
   // The gateway's route, never the call body.
@@ -18,8 +20,6 @@ message CheckRequest {
   // The exact JSON-RPC params bytes of the call; the gateway forwards them unchanged, except on
   // pass_with_params, where it forwards forward_params in their place.
   bytes params = 3;
-  // Opaque, from the gateway's own metadata (policy input).
-  map<string, string> gateway_attributes = 4;
   // The caller can forward params other than the ones it sent (pass_with_params). Default false.
   bool replaces_params = 5;
 }

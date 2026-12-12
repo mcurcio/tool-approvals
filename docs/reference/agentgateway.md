@@ -189,14 +189,6 @@ wait_route:
 5 s) must stay below it, so a slow check is refused by the gate rather than cut off by the gateway. If the
 guardrail call carries a gRPC deadline, the gate also finishes 250 ms before it.
 
-**Gateway attributes for policy.** To let policy rules match a value agentgateway attested (a tenant claim, say),
-add it to the processor's `metadata` beside the principal, as any CEL expression, and name it in
-`gate.ext_mcp.attributes` with its key path into that metadata: one key for a string value, more keys to descend
-into a value that is itself a map. For example, `metadata: {principal: jwt.sub, tenant: jwt.tenant}` on the
-gateway and `attributes: {tenant: [tenant]}` on the gate. The gate copies only the names listed; a value that is
-missing or not a string is left out, and a rule that reads it refuses the call as `unavailable`
-([configuration](configuration.md#gate)).
-
 **mTLS instead of the bearer.** The hook may present a client certificate in place of `backendAuth.key`, where the
 gateway can send one on this connection: name the certificate's SHA-256 fingerprint in the registry entry and set
 `tls.client_ca` on `gate.ext_mcp.listener` ([configuration](configuration.md#registry-who-may-call-whom)).
@@ -216,13 +208,13 @@ ticket "…"" as a failed tool call, calls the wait tool, and repeats the origin
 **Other methods and Tasks.** The guardrail is sent `tools/call` alone; agentgateway forwards every other method
 itself, `tasks/*` included, the wait target writing the principal header on each of the wait route's
 ([the wait target](#the-wait-target)). That is the gate's one rule behind every gateway (the Envoy adapter, which sees every
-request, applies it in the gate: [which requests pass](envoy.md#which-requests-pass)), with one gap: the gate never
-sees a method agentgateway does not itself read as `tools/call`, so it cannot refuse one that only reads as it
-(`Tools/call`, `tools/call `, `tools∕call`), as it does behind Envoy. Such a call reaches the server unchecked; it
-runs only on a server that normalises method names. Because `tasks/*` follow-ups
+request, applies it in the gate: [which requests pass](envoy.md#which-requests-pass)). Method names are exact: a
+method that only resembles `tools/call` (`Tools/call`, `tools/call `) is another method and passes unchecked behind
+either gateway. Because `tasks/*` follow-ups
 are not checked, a gated call that asks to run as a task would escape the approved call: the gate rejects it
-(`task-requested`). A call that only declares Tasks is passed with the declaration cut out: the guardrail answers
-`mutated` with the cut params (and the same principal-header mutation), so the server never sees the declaration
+(`task-requested`). A call whose client capabilities need a cut (the Tasks extension, or a
+capability the protocol does not define) is passed with them rebuilt: the guardrail answers `mutated` with the cut
+params (and the same principal-header mutation), so the server never sees a declaration
 ([the Tasks rule](wait.md#mcp-tasks)). agentgateway runs no other RBAC on a mutated request, one more reason the
 guardrail stays the last processor. The wait tool itself is offered as a task to clients that declare Tasks
 ([the wait tool](wait.md#mcp-tasks)).

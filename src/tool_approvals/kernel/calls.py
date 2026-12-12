@@ -6,14 +6,18 @@ progress token on every repeat).
 
 The Tasks rule, the kernel's half (the gate's half is `gate.core.check.CheckCore.check`): a call that asks to run
 as a task (a `task` member, the 2025-11-25 protocol's task-augmented call) is refused, because a task's later steps
-would escape the one approved call. A call that only declares the MCP Tasks extension (`_meta` →
-`io.modelcontextprotocol/clientCapabilities` → `extensions` naming `io.modelcontextprotocol/tasks`: the client
-could follow a task) is read with every declaration cut out of the params it forwards (`ParsedCall.forward_params`),
-so the server never sees one and, under SEP-2663, can only answer that call plainly. The cut touches only `_meta`,
-outside the identity, so an approval holds whether or not the call declared. A key on that path that reads as the
-real one under the key fold, or an extension id that reads as the real one under the lookalike fold (the key fold,
-whitespace removed, confusable slashes read as `/`: `kernel.folding`), without being it is refused: a server that
-folds or trims names would read a declaration the cut never saw.
+would escape the one approved call. A call whose `_meta` → `io.modelcontextprotocol/clientCapabilities` is an
+object is read with those capabilities rebuilt from CLIENT_CAPABILITIES (`ParsedCall.forward_params`): every member
+whose key is not exactly one of the five names protocol revision 2026-07-28 defines is cut (the 2025-11-25 `tasks`
+capability, `Extensions`, anything unknown), and every item of the kept `extensions` naming
+`io.modelcontextprotocol/tasks` exactly is cut. So the server never sees a per-request declaration and, under
+SEP-2663, can only answer that call plainly. The cut touches only `_meta`, outside the identity, so an approval
+holds whether or not the call declared.
+
+Keys are compared exactly, after JSON unescaping; nothing is folded. Signals need precise keys: a differently
+spelled key is a different key, to the gate as to every reader that follows JSON's and MCP's own rules for names. A
+NUL or a lone surrogate anywhere in `_meta`, in a key or a string at any depth, is refused, so no reader that ends a
+string at its NUL or drops a lone surrogate reads a key the gate never saw.
 
 Duplicate keys, at any depth and however escaped, are refused: two JSON readers could see two different calls. A
 NUL or a lone surrogate in a name, an argument key or an argument string is refused: Postgres text cannot store a
@@ -30,7 +34,6 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
-from tool_approvals.kernel.folding import key_fold, lookalike_fold
 from tool_approvals.kernel.names import Digest, Fingerprint, Principal, RequirementName, ServerName, ToolName
 from tool_approvals.kernel.words import AgentWords
 
@@ -40,6 +43,9 @@ MAX_PARAMS_BYTES: Final = 16_384
 ALLOWED_PARAMS_KEYS: Final = frozenset({"name", "arguments", "_meta"})
 CLIENT_CAPABILITIES_META_KEY: Final = "io.modelcontextprotocol/clientCapabilities"
 TASKS_EXTENSION: Final = "io.modelcontextprotocol/tasks"  # cut out of _meta[clientCapabilities]["extensions"]
+# The client capabilities protocol revision 2026-07-28 defines; every other member of
+# _meta[clientCapabilities] is cut before the call is forwarded.
+CLIENT_CAPABILITIES: Final = frozenset({"elicitation", "experimental", "extensions", "roots", "sampling"})
 # Objects and arrays open at once, the params object itself the first. A google.protobuf.Struct survives a binary
 # round trip through upb, whose recursion limit is 100, only up to 34 levels of objects (measured on protobuf
 # 7.36.2; each level costs a Struct, a map entry and a Value); 32 keeps every accepted call within that with room to
@@ -103,7 +109,7 @@ def _put_identity(update: Callable[[bytes], None], identity: CallIdentity) -> No
 class ParsedCall:
     identity: CallIdentity
     arguments: Mapping[str, object]  # the parsed `arguments` object, read-only; empty when absent
-    forward_params: bytes | None  # the params with every Tasks declaration cut out; None when none was declared
+    forward_params: bytes | None  # the params with the client capabilities rebuilt; None when nothing was cut
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,48 +264,16 @@ def _members(text: str) -> dict[str, tuple[object, int, int]]:
     return {item.key: (item.value, item.value_start, item.end) for item in items if item.key is not None}
 
 
-def _path_member(text: str, container: _Range, key: str) -> _Item | None:
-    """The member `key` of the object at `container`, on the declaration path; None when absent. Another key that
-    equals `key` under the key fold is _Malformed: a server that folds keys would read it as `key`. So is any key of
-    the object holding a NUL or a lone surrogate: a server that ends a string at its NUL, or drops a lone surrogate,
-    could read it as `key`."""
-    found = None
-    for item in _items(text, container.start)[0]:
-        if item.key is not None:
-            _check_name(item.key)
-        if item.key == key:
-            found = item
-        elif item.key is not None and key_fold(item.key) == key_fold(key):
-            raise _Malformed("a fold variant of a declaration path key")
-    return found
-
-
-def _extensions(text: str, meta: _Range) -> _Range | None:
-    """Where the declaration path (`_meta` → client capabilities → `extensions`) ends in an object or an array;
-    None when it does not."""
-    capabilities = _path_member(text, meta, CLIENT_CAPABILITIES_META_KEY)
-    if capabilities is None or not isinstance(capabilities.value, dict):
-        return None
-    extensions = _path_member(text, _Range(capabilities.value_start, capabilities.end), _EXTENSIONS_KEY)
-    if extensions is None or not isinstance(extensions.value, dict | list):
-        return None
-    return _Range(extensions.value_start, extensions.end)
+def _member(text: str, container: _Range, key: str) -> _Item | None:
+    """The member whose key is exactly `key` of the object at `container`; None when absent."""
+    return next((item for item in _items(text, container.start)[0] if item.key == key), None)
 
 
 def _names_tasks(item: _Item) -> bool:
     """Whether an item of the extensions object or array (a member's key, a string element) names TASKS_EXTENSION
-    exactly. One that equals it under the lookalike fold (`kernel.folding.lookalike_fold`: the key fold, whitespace
-    removed, confusable slashes read as `/`) without being it is _Malformed, as is one holding a NUL or a lone
-    surrogate (see `_path_member`)."""
+    exactly. Any other spelling is another extension id."""
     name = item.value if item.key is None else item.key
-    if not isinstance(name, str):
-        return False
-    _check_name(name)
-    if name == TASKS_EXTENSION:
-        return True
-    if lookalike_fold(name) == TASKS_EXTENSION:
-        raise _Malformed("a lookalike of the Tasks extension id")
-    return False
+    return isinstance(name, str) and name == TASKS_EXTENSION
 
 
 def _splice(text: str, items: Sequence[_Item], cut: Sequence[bool]) -> str:
@@ -318,14 +292,49 @@ def _splice(text: str, items: Sequence[_Item], cut: Sequence[bool]) -> str:
     return "".join(parts)
 
 
-def _cut_declarations(text: str, meta: _Range) -> str | None:
-    """`text` with every Tasks declaration in the `_meta` value at `meta` cut out; None when it declares none."""
-    extensions = _extensions(text, meta)
-    if extensions is None:
+def _cut(text: str, container: int, cut: Callable[[_Item], bool]) -> str | None:
+    """`text` with the items of the container opening at `container` for which `cut` holds spliced out; None when
+    there are none."""
+    items, _ = _items(text, container)
+    marked = [cut(item) for item in items]
+    return _splice(text, items, marked) if any(marked) else None
+
+
+def _rebuild_capabilities(text: str, meta: _Range) -> str | None:
+    """`text` with the client capabilities in the `_meta` value at `meta` rebuilt; None when nothing was cut.
+
+    Two splices, each on a fresh walk of the text the one before produced: the items of the capabilities'
+    `extensions` (an object or a list) naming TASKS_EXTENSION, then every capabilities member whose key is not in
+    CLIENT_CAPABILITIES. The postcondition (`_cut_holds`) judges the final text.
+    """
+    capabilities = _capabilities(text, meta)
+    if capabilities is None:
         return None
-    items, _ = _items(text, extensions.start)
-    cut = [_names_tasks(item) for item in items]
-    return _splice(text, items, cut) if any(cut) else None
+    rebuilt = None
+    extensions = _member(text, _Range(capabilities.value_start, capabilities.end), _EXTENSIONS_KEY)
+    if extensions is not None and isinstance(extensions.value, dict | list):
+        rebuilt = _cut(text, extensions.value_start, _names_tasks)
+    if rebuilt is not None:  # a fresh walk of the result; a wrong splice is the postcondition's to judge
+        capabilities = _capabilities(rebuilt, _meta_of(rebuilt))
+    if capabilities is None:
+        return rebuilt
+    return _cut(rebuilt or text, capabilities.value_start, _not_a_client_capability) or rebuilt
+
+
+def _capabilities(text: str, meta: _Range | None) -> _Item | None:
+    """The client capabilities member of the `_meta` value at `meta`, when it is an object; None otherwise."""
+    found = None if meta is None else _member(text, meta, CLIENT_CAPABILITIES_META_KEY)
+    return found if found is not None and isinstance(found.value, dict) else None
+
+
+def _meta_of(text: str) -> _Range | None:
+    """Where the `_meta` value sits in the params text `text`; None when absent."""
+    found = _members(text).get(_META_KEY)
+    return None if found is None else _Range(found[1], found[2])
+
+
+def _not_a_client_capability(item: _Item) -> bool:
+    return item.key not in CLIENT_CAPABILITIES
 
 
 def declares_tasks(meta: object) -> bool:
@@ -364,13 +373,13 @@ def _check_strings(value: object) -> None:
 
 @dataclass(frozen=True, slots=True)
 class _Reading:
-    """One read of the params: the call, the text it was read from, and the text with its declarations cut."""
+    """One read of the params: the call, the text it was read from, and the text with its capabilities rebuilt."""
 
     identity: CallIdentity
     arguments: Mapping[str, object]
     text: str
     meta: _Range | None  # where the `_meta` value sits in `text`; None when absent
-    forwarded: str | None  # `text` with every Tasks declaration cut out; None when none was declared
+    forwarded: str | None  # `text` with the client capabilities rebuilt; None when nothing was cut
 
 
 def parse_call(principal: Principal, server: ServerName, params: bytes) -> ParsedCall | CallRejected:
@@ -380,15 +389,14 @@ def parse_call(principal: Principal, server: ServerName, params: bytes) -> Parse
     ALLOWED_PARAMS_KEYS, with a non-empty string `name`, an object `arguments` if any, an object `_meta` if any,
     nesting at most MAX_JSON_DEPTH deep, and no number that overflows a float. A `task` member is TASK_REQUESTED.
     The principal and the server are non-empty; no name and no argument key or string holds a NUL or a lone
-    surrogate.
+    surrogate, and neither does any key or string anywhere in `_meta`.
 
-    Every member (object form) or element (list form) of `_meta` → `io.modelcontextprotocol/clientCapabilities`
-    → `extensions` that names `io.modelcontextprotocol/tasks` exactly, after JSON unescaping, is cut out of
-    `forward_params` (`_splice`); None when there is none. A key on that path that equals the real one under the key
-    fold, or an extension id that equals it under the lookalike fold, without being identical is MALFORMED, as is a
-    NUL or a lone surrogate in a key of an object on that path or in an extension id. Postcondition:
-    `forward_params` parses to the same identity, declares nothing, and keeps every byte before and after the
-    `_meta` value; otherwise the call is TASK_REQUESTED.
+    When `_meta` → `io.modelcontextprotocol/clientCapabilities` is an object, `forward_params` holds the params with
+    it rebuilt (`_rebuild_capabilities`, `_splice`): every member whose key is not exactly in CLIENT_CAPABILITIES is
+    cut, and every member (object form) or element (list form) of the kept `extensions` naming
+    `io.modelcontextprotocol/tasks` exactly, after JSON unescaping, is cut; None when nothing was cut. Keys are
+    compared exactly; nothing is folded. Postcondition: `forward_params` parses to the same identity, needs no
+    further cut, and keeps every byte before and after the `_meta` value; otherwise the call is TASK_REQUESTED.
     """
     reading = _read_call(principal, server, params)
     if isinstance(reading, CallRejected):
@@ -402,7 +410,7 @@ def parse_call(principal: Principal, server: ServerName, params: bytes) -> Parse
 
 
 def _cut_holds(principal: Principal, server: ServerName, reading: _Reading, forward_params: bytes) -> bool:
-    """The cut's postcondition: the forwarded params read as the same call, declare nothing, and differ from the
+    """The cut's postcondition: the forwarded params read as the same call, need no further cut, and differ from the
     received ones only inside the `_meta` value."""
     again = _read_call(principal, server, forward_params)
     if isinstance(again, CallRejected) or again.forwarded is not None or again.identity != reading.identity:
@@ -448,8 +456,9 @@ def _read_call(principal: Principal, server: ServerName, params: bytes) -> _Read
             value, start, end = members[_META_KEY]
             if not isinstance(value, dict):
                 raise _Malformed("_meta is not an object")
+            _check_strings(value)
             meta = _Range(start, end)
-            forwarded = _cut_declarations(text, meta)
+            forwarded = _rebuild_capabilities(text, meta)
     except ValueError:  # JSONDecodeError, UnicodeError and _Malformed are ValueErrors
         return CallRejected(RejectReason.MALFORMED)
     identity = CallIdentity(principal, server, tool, arguments_json)

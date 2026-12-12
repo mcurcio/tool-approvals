@@ -49,16 +49,15 @@ def _seconds(duration: timedelta) -> str:
     return f"{duration.total_seconds():g}s"
 
 
-def guardrail_processor(hook: Hook, principal_key: str, attributes: Mapping[str, str]) -> dict[str, object]:
-    """The gate's processor. `attributes`: each metadata key the gate maps to a gateway attribute
-    (`gate.ext_mcp.attributes`), with the CEL expression agentgateway fills it from."""
+def guardrail_processor(hook: Hook, principal_key: str) -> dict[str, object]:
+    """The gate's processor, carrying the attested principal at `principal_key` in its metadata."""
     return {
         "kind": "remote",
         "methods": {"tools/call": "request"},
         "host": f"{hook.host}:{hook.port}",
         "policies": {"backendTLS": {"root": hook.ca_file, "hostname": hook.host}, "backendAuth": {"key": hook.bearer}},
         "failureMode": "failClosed",
-        "metadata": {principal_key: PRINCIPAL, **attributes},
+        "metadata": {principal_key: PRINCIPAL},
         "requestHeaders": {"disallowed": list(HIDDEN_FROM_GUARDRAIL)},
     }
 
@@ -103,22 +102,21 @@ def config(
     *,
     servers: Mapping[str, str],
     agents: AgentJwt,
-    guardrail: tuple[Hook, str, Mapping[str, str]] | None,
+    guardrail: tuple[Hook, str] | None,
     wait: WaitTarget | None,
     waiter_audience: str | None = None,
 ) -> dict[str, object]:
-    """The whole file. `servers`: route name to MCP URL. `guardrail`: the gate's ext_mcp hook, the metadata key the
-    gate reads the principal from (`gate.ext_mcp.principal_key`) and the attribute metadata
-    (`guardrail_processor`); None runs no guardrail. `waiter_audience`, with `wait`: serve the waiter route on
-    WAITER_PORT for tokens of that audience."""
+    """The whole file. `servers`: route name to MCP URL. `guardrail`: the gate's ext_mcp hook, the metadata key the gate
+    reads the principal from (`gate.ext_mcp.principal_key`); None runs no guardrail. `waiter_audience`, with `wait`:
+    serve the waiter route on WAITER_PORT for tokens of that audience."""
     targets: list[dict[str, object]] = [{"name": name, "mcp": {"host": url}} for name, url in servers.items()]
     if wait is not None:
         targets.append(_wait_target(wait))
     policies: dict[str, object] = {"jwtAuth": _jwt_auth(agents, agents.audience)}
     if guardrail is not None:
-        hook, principal_key, attributes = guardrail
+        hook, principal_key = guardrail
         # The gate's processor is the last one: any other processor goes before it.
-        policies["mcpGuardrails"] = {"processors": [guardrail_processor(hook, principal_key, attributes)]}
+        policies["mcpGuardrails"] = {"processors": [guardrail_processor(hook, principal_key)]}
     if wait is not None:
         # No target sees a principal header the client sent; the wait target's transformation writes the attested.
         policies["transformations"] = {"request": {"remove": [wait.principal_header]}}

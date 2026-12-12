@@ -47,9 +47,8 @@ def test_each_adapter_has_the_shared_shape(name: str) -> None:
     adapter = dict(gate.adapters())[name]
     assert adapter.listener.port > 0
     assert adapter.hook_timeout.total_seconds() > 0
-    assert isinstance(dict(adapter.attributes), dict)
 
 
 def test_a_rule_built_in_code_takes_a_regex_name_matcher_as_given() -> None:
     matcher = RegexName(regex="ci-[0-9]+")
-    assert Rule(principal=matcher, require="strict").principal is matcher
+    assert Rule(server=matcher, require="strict").server is matcher

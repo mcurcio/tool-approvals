@@ -26,9 +26,6 @@ class GatewayContext:
 
     principal: Principal  # the gateway's authentication of the agent, never the call body
     server: ServerName  # the gateway's route, never the call body
-    # Operator-named, gateway-neutral attributes: only the names an adapter's `attributes` map produced (or a
-    # Check API caller sent), each a string; read-only. Policy matches these names, never a gateway's keys.
-    attributes: Mapping[str, str]
     deadline: timedelta | None  # how long the gateway's hook still waits for the verdict; None: it sent none
     # Whether the gateway can forward params other than the ones it received (`Pass.params`): a fact of each
     # mapping (ext_mcp True, ext_authz False), the request's own field for the Check API; never operator config.
@@ -37,11 +34,11 @@ class GatewayContext:
 
 @dataclass(frozen=True, slots=True)
 class PolicyInput:
-    principal: Principal
+    """What policy decides on: the tool, never the agent. Who may call a tool is the gateway's authorization."""
+
     server: ServerName
     tool: ToolName
     arguments: Mapping[str, object]  # parsed, read-only
-    attributes: Mapping[str, str]  # the gateway attributes the mapping copied, opaque to the gate
 
 
 @dataclass(frozen=True, slots=True)

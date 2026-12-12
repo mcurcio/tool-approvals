@@ -104,14 +104,6 @@ def test_a_lock_timeout_of_a_quarter_of_the_check_budget_passes(tmp_path: Path) 
     load(_write(tmp_path, _edit(_yaml().load(EXAMPLE), case)))
 
 
-def test_a_rule_attribute_with_only_the_check_api_enabled_passes(tmp_path: Path) -> None:
-    # The Check API's caller sends its own gateway_attributes, so no mapping needs to map the rule's tenant.
-    case = {"delete": ["gate.ext_mcp", "gate.ext_authz"]}
-    cfg = load(_write(tmp_path, _edit(_yaml().load(EXAMPLE), case)))
-    assert cfg.gate is not None
-    assert cfg.gate.policy.rules[1].attributes == {"tenant": "blue"}
-
-
 def test_an_integrated_surface_need_not_bind_the_digest(tmp_path: Path) -> None:
     cfg = load(_write(tmp_path, _edit(_yaml().load(EXAMPLE), {"set": {"surfaces.1.binds_digest": False}})))
     assert cfg.surfaces is not None
@@ -186,7 +178,7 @@ def test_config_check_resolves_no_secret(tmp_path: Path, monkeypatch: pytest.Mon
     assert main(["--config", str(EXAMPLE), "config", "check"]) == EXIT_OK
 
 
-# The exempting rule the refusal cases start from: deploy on builds, by any principal, unasked with mode dry-run.
+# The exempting rule the refusal cases start from: deploy on builds, unasked with mode dry-run.
 _EXEMPTING: Mapping[str, Any] = {
     "server": ["builds"],
     "tool": ["deploy"],
@@ -200,26 +192,12 @@ _EXEMPTING: Mapping[str, Any] = {
     [
         {},
         {"gate.policy.rules.3.server": {"regex": "builds(-[a-z]+)?"}},
-        # An earlier rule with attributes is not judged: whether it decides depends on the call.
-        {"gate.policy.rules.3.server": ["billing"]},
         # The floor applies only on an exempting rule: elsewhere a broad regex is a choice, not an exemption.
         {"gate.policy.rules.0.tool": {"regex": ".*"}},
         # Some listed pairs left to the rule itself: it can apply, so it loads.
         {"gate.policy.rules.3.server": ["files"], "gate.policy.rules.3.tool": ["delete_a", "deploy"]},
-        # An earlier rule naming principals is not judged: whether it decides depends on who calls.
-        {
-            "gate.policy.rules.3": {"principal": ["release-bot"], "server": ["builds"], "require": "none"},
-            "gate.policy.rules.4": copy.deepcopy(dict(_EXEMPTING)),
-        },
     ],
-    ids=[
-        "as written",
-        "server regex",
-        "behind an attribute rule",
-        "broad regex elsewhere",
-        "partly decided",
-        "behind a rule naming principals",
-    ],
+    ids=["as written", "server regex", "broad regex elsewhere", "partly decided"],
 )
 def test_an_exempting_rule_loads(changes: Mapping[str, Any], tmp_path: Path) -> None:
     case = {"set": {"gate.policy.rules.3": copy.deepcopy(dict(_EXEMPTING)), **changes}}

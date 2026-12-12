@@ -2,7 +2,6 @@
 
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
-from types import MappingProxyType
 from typing import Final, assert_never
 
 import grpc.aio
@@ -29,17 +28,16 @@ CHECK_METHODS: Final = check_grants(check_pb2.DESCRIPTOR, "CheckService")
 
 
 class CheckServicer(check_pb2_grpc.CheckServiceServicer):
-    """Behind GrpcAuth with the CHECK grant. principal, server, gateway_attributes (as sent) and replaces_params
-    become the GatewayContext, with the RPC's own deadline over gRPC (none over JSON); params go to the checker as
-    sent. A pass naming params (`Pass.params`) is `pass_with_params`, whose forward_params the caller forwards in
-    place of the params span; it never reaches a caller that did not set replaces_params (the core refuses first),
-    and if one did it would be `unavailable`, since that caller would forward its original body. The
-    verdict and agent_text come back: a call to the wait server's route is `pass`, without policy, as through every
-    adapter (`CheckCore.check`). A caller asks only about the tools/call it would forward, and forwards every other
-    well-formed message unasked: the gate's one message rule (`gate.core.messages`), which it applies in its own
-    code. The principal header is the caller's to write too, as every adapter writes it: on the wait route, set to
-    the principal it attested on every message it forwards there (tools/call, tasks/get and the rest), replacing any
-    client copy; on every other route, removed."""
+    """Behind GrpcAuth with the CHECK grant. principal, server and replaces_params become the GatewayContext, with the
+    RPC's own deadline over gRPC (none over JSON); params go to the checker as sent. A pass naming params
+    (`Pass.params`) is `pass_with_params`, whose forward_params the caller forwards in place of the params span; it
+    never reaches a caller that did not set replaces_params (the core refuses first), and if one did it would be
+    `unavailable`, since that caller would forward its original body. The verdict and agent_text come back: a call to
+    the wait server's route is `pass`, without policy, as through every adapter (`CheckCore.check`). A caller asks only
+    about the tools/call it would forward, and forwards every other well-formed message unasked: the gate's one message
+    rule (`gate.core.messages`), which it applies in its own code. The principal header is the caller's to write too, as
+    every adapter writes it: on the wait route, set to the principal it attested on every message it forwards there
+    (tools/call, tasks/get and the rest), replacing any client copy; on every other route, removed."""
 
     def __init__(self, checker: Checker, exposed_wait_tool: str) -> None:
         self._checker: Final = checker
@@ -57,7 +55,6 @@ class CheckServicer(check_pb2_grpc.CheckServiceServicer):
         context = GatewayContext(
             Principal(request.principal),
             ServerName(request.server),
-            MappingProxyType(dict(request.gateway_attributes)),
             deadline,
             replaces_params=request.replaces_params,
         )

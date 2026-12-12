@@ -1,11 +1,11 @@
 """CheckCore's fail-closed paths, its time limit and what the policy is asked, with in-process ports; the golden
-cases cover the rest through the real listeners. Each adapter hands the checker a GatewayContext holding only the
-attributes its mapping names, and the gateway's deadline."""
+cases cover the rest through the real listeners. Each adapter hands the checker a GatewayContext holding the
+principal, the server, the gateway's deadline and whether it can replace params; policy sees the tool alone."""
 
 import hashlib
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
+from dataclasses import fields
 from datetime import timedelta
-from types import MappingProxyType
 from typing import Any
 
 import httpx
@@ -15,18 +15,13 @@ from google.protobuf import json_format
 from tests.gate.cases import CUT_FREE, CUT_GATED, DECLARING_FREE, DECLARING_GATED, GATED
 from tests.gate.expect import assert_denied, assert_ext_mcp_shows
 from tests.gate.harness import (
-    AUTHZ_ATTRIBUTES,
-    MCP_ATTRIBUTES,
     PRINCIPAL,
     PRINCIPAL_KEY,
     PRINCIPAL_PATH,
     ROUTE,
     SERVER,
     SERVER_KEY,
-    TENANT,
     WAIT_TOOL,
-    ZONE,
-    ZONE_KEY,
     authz_request,
     check_request,
     mcp_request,
@@ -34,7 +29,6 @@ from tests.gate.harness import (
 )
 from tool_approvals.auth.registry import Registry, issue_bearer
 from tool_approvals.config.views import (
-    ExtAuthzAttributeView,
     ExtAuthzView,
     ExtMcpView,
     ListenerView,
@@ -120,23 +114,22 @@ def _core(policy: _Policy, requests: _Requests | None = None, timeouts: AsyncioT
 
 
 def _context(
-    attributes: Mapping[str, str] | None = None,
     deadline: timedelta | None = None,
     server: ServerName = SERVER,
     principal: Principal = PRINCIPAL,
     *,
     replaces_params: bool = False,
 ) -> GatewayContext:
-    return GatewayContext(principal, server, MappingProxyType(dict(attributes or {})), deadline, replaces_params)
+    return GatewayContext(principal, server, deadline, replaces_params)
 
 
-async def test_the_policy_sees_the_parsed_call_and_the_attributes() -> None:
+async def test_the_policy_sees_the_tool_and_its_arguments_never_the_agent() -> None:
     policy = _Policy()
-    assert await _core(policy).check(_context({"tenant": "blue"}), GATED) == Pass()
+    assert await _core(policy).check(_context(), GATED) == Pass()
     [asked] = policy.asked
-    assert (asked.principal, asked.server, asked.tool) == (PRINCIPAL, SERVER, ToolName("delete_file"))
+    assert asked == PolicyInput(SERVER, ToolName("delete_file"), asked.arguments)
     assert dict(asked.arguments) == {"path": "/srv/a.txt", "n": 1.5}
-    assert dict(asked.attributes) == {"tenant": "blue"}
+    assert [field.name for field in fields(asked)] == ["server", "tool", "arguments"]
 
 
 async def test_a_policy_that_raises_refuses_without_asking_approvals() -> None:
@@ -326,18 +319,18 @@ def _listener() -> ListenerView:
     return ListenerView("localhost", 0, None)
 
 
-def _mcp_view(attributes: Mapping[str, tuple[str, ...]] = MCP_ATTRIBUTES) -> ExtMcpView:
-    return ExtMcpView(_listener(), timedelta(seconds=10), PRINCIPAL_KEY, WAIT_TOOL, attributes)
+def _mcp_view() -> ExtMcpView:
+    return ExtMcpView(_listener(), timedelta(seconds=10), PRINCIPAL_KEY, WAIT_TOOL)
 
 
-def _authz_view(attributes: Mapping[str, ExtAuthzAttributeView] = AUTHZ_ATTRIBUTES) -> ExtAuthzView:
-    return ExtAuthzView(_listener(), timedelta(seconds=10), PRINCIPAL_PATH, SERVER_KEY, WAIT_TOOL, attributes)
+def _authz_view() -> ExtAuthzView:
+    return ExtAuthzView(_listener(), timedelta(seconds=10), PRINCIPAL_PATH, SERVER_KEY, WAIT_TOOL)
 
 
 async def _through_each_grpc_adapter(remaining: float | None) -> list[GatewayContext]:
     checker = _Recording()
     rpc: Any = _RpcContext(remaining)
-    await CheckServicer(checker, WAIT_TOOL).Check(check_request(GATED, {"tenant": TENANT}), rpc)
+    await CheckServicer(checker, WAIT_TOOL).Check(check_request(GATED), rpc)
     await ExtMcpServicer(checker, _mcp_view(), ROUTE.principal_header).CheckRequest(mcp_request(GATED), rpc)
     await ExtAuthzServicer(checker, _authz_view(), ROUTE.principal_header).Check(authz_request(tools_call(GATED)), rpc)
     assert [(context.principal, context.server, params) for context, params in checker.seen] == [
@@ -346,11 +339,11 @@ async def _through_each_grpc_adapter(remaining: float | None) -> list[GatewayCon
     return [context for context, _ in checker.seen]
 
 
-async def test_each_adapter_hands_the_checker_only_the_mapped_attributes() -> None:
-    # The same tenant value: a Check API caller's attribute, agentgateway's metadata at jwt.tenant, Envoy's
-    # jwt_authn payload. The ext_mcp principal_key and the ext_authz server_key are not attributes.
+async def test_each_adapter_hands_the_checker_no_gateway_metadata_beyond_the_principal_and_server() -> None:
+    # Each gateway carries more metadata (a tenant claim, a context extension); no mapping copies any of it.
     contexts = await _through_each_grpc_adapter(None)
-    assert [dict(context.attributes) for context in contexts] == [{"tenant": TENANT}] * 3
+    expected = ["principal", "server", "deadline", "replaces_params"]
+    assert [[field.name for field in fields(context)] for context in contexts] == [expected] * 3
 
 
 async def test_each_adapter_says_whether_its_gateway_can_replace_params() -> None:
@@ -399,12 +392,12 @@ async def test_without_an_inbound_deadline_the_context_has_none() -> None:
     assert [context.deadline for context in contexts] == [None] * 3
 
 
-async def test_the_json_check_api_sends_the_attributes_as_sent_and_no_deadline() -> None:
+async def test_the_json_check_api_sends_no_deadline() -> None:
     checker = _Recording()
     bearer = issue_bearer()[0]
     entry = RegistryEntryView(CallerName("hook"), hashlib.sha256(bearer.encode()).digest(), frozenset({Method.CHECK}))
     app = check_json_app(checker, WAIT_TOOL, Registry((entry,)))
-    request = check_request(GATED, {"tenant": TENANT, "zone": ZONE})
+    request = check_request(GATED)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gate") as client:
         response = await client.post(
             "/v1/check",
@@ -413,45 +406,4 @@ async def test_the_json_check_api_sends_the_attributes_as_sent_and_no_deadline()
         )
     assert response.status_code == 200
     [(context, params)] = checker.seen
-    assert (dict(context.attributes), context.deadline, params) == ({"tenant": TENANT, "zone": ZONE}, None, GATED)
-
-
-async def test_ext_authz_reads_a_context_extension_attribute() -> None:
-    checker = _Recording()
-    view = _authz_view({"zone": ExtAuthzAttributeView(None, ZONE_KEY)})
-    rpc: Any = _RpcContext(None)
-    await ExtAuthzServicer(checker, view, ROUTE.principal_header).Check(authz_request(tools_call(GATED)), rpc)
-    [(context, _)] = checker.seen
-    assert dict(context.attributes) == {"zone": ZONE}
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        ExtAuthzAttributeView(("envoy.filters.http.jwt_authn", "payload", "absent"), None),
-        ExtAuthzAttributeView(("another.filter", "payload", "tenant"), None),
-        ExtAuthzAttributeView(("envoy.filters.http.jwt_authn", "payload"), None),  # a struct, not a string
-        ExtAuthzAttributeView(None, "absent"),
-    ],
-    ids=["missing key", "missing filter", "not a string", "missing extension"],
-)
-async def test_ext_authz_leaves_out_an_attribute_it_cannot_read(source: ExtAuthzAttributeView) -> None:
-    checker = _Recording()
-    view = _authz_view({"tenant": AUTHZ_ATTRIBUTES["tenant"], "other": source})
-    rpc: Any = _RpcContext(None)
-    await ExtAuthzServicer(checker, view, ROUTE.principal_header).Check(authz_request(tools_call(GATED)), rpc)
-    [(context, _)] = checker.seen
-    assert dict(context.attributes) == {"tenant": TENANT}
-
-
-@pytest.mark.parametrize(
-    "path",
-    [("jwt", "absent"), ("absent", "tenant"), ("weight",), ("jwt",)],
-    ids=["missing key", "missing struct", "a number", "a struct"],
-)
-async def test_ext_mcp_leaves_out_an_attribute_it_cannot_read(path: tuple[str, ...]) -> None:
-    checker = _Recording()
-    view = _mcp_view({"tenant": MCP_ATTRIBUTES["tenant"], "other": path})
-    await ExtMcpServicer(checker, view, ROUTE.principal_header).CheckRequest(mcp_request(GATED), _RpcContext(None))  # type: ignore[arg-type]
-    [(context, _)] = checker.seen
-    assert dict(context.attributes) == {"tenant": TENANT}
+    assert (context.principal, context.server, context.deadline, params) == (PRINCIPAL, SERVER, None, GATED)

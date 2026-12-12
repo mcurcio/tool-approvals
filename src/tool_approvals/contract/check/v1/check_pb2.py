@@ -25,31 +25,27 @@ _sym_db = _symbol_database.Default()
 from tool_approvals.contract.calls.v1 import calls_pb2 as tool__approvals_dot_contract_dot_calls_dot_v1_dot_calls__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,tool_approvals/contract/check/v1/check.proto\x12 tool_approvals.contract.check.v1\x1a,tool_approvals/contract/calls/v1/calls.proto\"\xf7\x01\n\x0c\x43heckRequest\x12\x11\n\tprincipal\x18\x01 \x01(\t\x12\x0e\n\x06server\x18\x02 \x01(\t\x12\x0e\n\x06params\x18\x03 \x01(\x0c\x12\x61\n\x12gateway_attributes\x18\x04 \x03(\x0b\x32\x45.tool_approvals.contract.check.v1.CheckRequest.GatewayAttributesEntry\x12\x17\n\x0freplaces_params\x18\x05 \x01(\x08\x1a\x38\n\x16GatewayAttributesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\xf9\x03\n\rCheckResponse\x12\x36\n\x04pass\x18\x01 \x01(\x0b\x32&.tool_approvals.contract.check.v1.PassH\x00\x12<\n\x07pending\x18\x02 \x01(\x0b\x32).tool_approvals.contract.check.v1.PendingH\x00\x12<\n\x07refused\x18\x03 \x01(\x0b\x32).tool_approvals.contract.calls.v1.RefusedH\x00\x12>\n\x08rejected\x18\x04 \x01(\x0b\x32*.tool_approvals.contract.calls.v1.RejectedH\x00\x12\x44\n\x0bunavailable\x18\x05 \x01(\x0b\x32-.tool_approvals.contract.check.v1.UnavailableH\x00\x12\x41\n\nqueue_full\x18\x06 \x01(\x0b\x32+.tool_approvals.contract.check.v1.QueueFullH\x00\x12L\n\x10pass_with_params\x18\t \x01(\x0b\x32\x30.tool_approvals.contract.check.v1.PassWithParamsH\x00\x12\x12\n\nagent_text\x18\x07 \x01(\tB\t\n\x07verdict\"\x06\n\x04Pass\"(\n\x0ePassWithParams\x12\x16\n\x0e\x66orward_params\x18\x01 \x01(\x0c\"\r\n\x0bUnavailable\"\x0b\n\tQueueFull\"\x19\n\x07Pending\x12\x0e\n\x06ticket\x18\x01 \x01(\t2x\n\x0c\x43heckService\x12h\n\x05\x43heck\x12..tool_approvals.contract.check.v1.CheckRequest\x1a/.tool_approvals.contract.check.v1.CheckResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,tool_approvals/contract/check/v1/check.proto\x12 tool_approvals.contract.check.v1\x1a,tool_approvals/contract/calls/v1/calls.proto\"t\n\x0c\x43heckRequest\x12\x11\n\tprincipal\x18\x01 \x01(\t\x12\x0e\n\x06server\x18\x02 \x01(\t\x12\x0e\n\x06params\x18\x03 \x01(\x0c\x12\x17\n\x0freplaces_params\x18\x05 \x01(\x08J\x04\x08\x04\x10\x05R\x12gateway_attributes\"\xf9\x03\n\rCheckResponse\x12\x36\n\x04pass\x18\x01 \x01(\x0b\x32&.tool_approvals.contract.check.v1.PassH\x00\x12<\n\x07pending\x18\x02 \x01(\x0b\x32).tool_approvals.contract.check.v1.PendingH\x00\x12<\n\x07refused\x18\x03 \x01(\x0b\x32).tool_approvals.contract.calls.v1.RefusedH\x00\x12>\n\x08rejected\x18\x04 \x01(\x0b\x32*.tool_approvals.contract.calls.v1.RejectedH\x00\x12\x44\n\x0bunavailable\x18\x05 \x01(\x0b\x32-.tool_approvals.contract.check.v1.UnavailableH\x00\x12\x41\n\nqueue_full\x18\x06 \x01(\x0b\x32+.tool_approvals.contract.check.v1.QueueFullH\x00\x12L\n\x10pass_with_params\x18\t \x01(\x0b\x32\x30.tool_approvals.contract.check.v1.PassWithParamsH\x00\x12\x12\n\nagent_text\x18\x07 \x01(\tB\t\n\x07verdict\"\x06\n\x04Pass\"(\n\x0ePassWithParams\x12\x16\n\x0e\x66orward_params\x18\x01 \x01(\x0c\"\r\n\x0bUnavailable\"\x0b\n\tQueueFull\"\x19\n\x07Pending\x12\x0e\n\x06ticket\x18\x01 \x01(\t2x\n\x0c\x43heckService\x12h\n\x05\x43heck\x12..tool_approvals.contract.check.v1.CheckRequest\x1a/.tool_approvals.contract.check.v1.CheckResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'tool_approvals.contract.check.v1.check_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_CHECKREQUEST_GATEWAYATTRIBUTESENTRY']._loaded_options = None
-  _globals['_CHECKREQUEST_GATEWAYATTRIBUTESENTRY']._serialized_options = b'8\001'
-  _globals['_CHECKREQUEST']._serialized_start=129
-  _globals['_CHECKREQUEST']._serialized_end=376
-  _globals['_CHECKREQUEST_GATEWAYATTRIBUTESENTRY']._serialized_start=320
-  _globals['_CHECKREQUEST_GATEWAYATTRIBUTESENTRY']._serialized_end=376
-  _globals['_CHECKRESPONSE']._serialized_start=379
-  _globals['_CHECKRESPONSE']._serialized_end=884
-  _globals['_PASS']._serialized_start=886
-  _globals['_PASS']._serialized_end=892
-  _globals['_PASSWITHPARAMS']._serialized_start=894
-  _globals['_PASSWITHPARAMS']._serialized_end=934
-  _globals['_UNAVAILABLE']._serialized_start=936
-  _globals['_UNAVAILABLE']._serialized_end=949
-  _globals['_QUEUEFULL']._serialized_start=951
-  _globals['_QUEUEFULL']._serialized_end=962
-  _globals['_PENDING']._serialized_start=964
-  _globals['_PENDING']._serialized_end=989
-  _globals['_CHECKSERVICE']._serialized_start=991
-  _globals['_CHECKSERVICE']._serialized_end=1111
+  _globals['_CHECKREQUEST']._serialized_start=128
+  _globals['_CHECKREQUEST']._serialized_end=244
+  _globals['_CHECKRESPONSE']._serialized_start=247
+  _globals['_CHECKRESPONSE']._serialized_end=752
+  _globals['_PASS']._serialized_start=754
+  _globals['_PASS']._serialized_end=760
+  _globals['_PASSWITHPARAMS']._serialized_start=762
+  _globals['_PASSWITHPARAMS']._serialized_end=802
+  _globals['_UNAVAILABLE']._serialized_start=804
+  _globals['_UNAVAILABLE']._serialized_end=817
+  _globals['_QUEUEFULL']._serialized_start=819
+  _globals['_QUEUEFULL']._serialized_end=830
+  _globals['_PENDING']._serialized_start=832
+  _globals['_PENDING']._serialized_end=857
+  _globals['_CHECKSERVICE']._serialized_start=859
+  _globals['_CHECKSERVICE']._serialized_end=979
 # @@protoc_insertion_point(module_scope)

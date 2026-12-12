@@ -1,7 +1,7 @@
-"""The golden cases: one call, what Approvals answers, and the verdict every mapping must agree on. A call that
-declares Tasks has two verdicts, one per gateway capability (`GatewayContext.replaces_params`): with it, the call is
-decided as if it did not declare, and the cut params are what Approvals gets and what the gateway forwards; without
-it, TASK_REQUESTED before policy."""
+"""The golden cases: one call, what Approvals answers, and the verdict every mapping must agree on. A call whose
+client capabilities need a cut (the Tasks extension, or a capability outside the allowlist) has two verdicts, one per
+gateway capability (`GatewayContext.replaces_params`): with it, the call is decided on its identity, and the cut
+params are what Approvals gets and what the gateway forwards; without it, TASK_REQUESTED before policy."""
 
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -33,13 +33,20 @@ _CAPABILITIES: Final = b'"io.modelcontextprotocol/clientCapabilities"'
 _CAPS_NUL: Final = b'"io.modelcontextprotocol/clientCapabilities\\u0000"'
 
 
+def _with_meta(tool: bytes, meta: bytes) -> bytes:
+    """A call to `tool` whose `_meta` is `meta` (its exact bytes), with odd spacing outside `_meta` that must reach
+    Approvals and the server unchanged."""
+    return b'{ "name" : "' + tool + b'",  "arguments" : {"path": "/srv/a.txt", "n": 1.50}, "_meta":' + meta + b" }"
+
+
+def _with_capabilities(tool: bytes, capabilities: bytes) -> bytes:
+    """A call to `tool` whose `_meta` holds a progress token and the client capabilities (their exact bytes)."""
+    return _with_meta(tool, b'{"progressToken":1,' + _CAPABILITIES + b":" + capabilities + b"}")
+
+
 def _declaring(tool: bytes, extensions: bytes) -> bytes:
-    """A call to `tool` whose `_meta` holds a progress token and the client capabilities' `extensions` (its exact
-    bytes), with odd spacing outside `_meta` that must reach Approvals and the server unchanged."""
-    return (
-        b'{ "name" : "' + tool + b'",  "arguments" : {"path": "/srv/a.txt", "n": 1.50}, '
-        b'"_meta":{"progressToken":1,' + _CAPABILITIES + b":{" + b'"extensions":' + extensions + b"}} }"
-    )
+    """A call to `tool` whose client capabilities hold `extensions` (its exact bytes) alone."""
+    return _with_capabilities(tool, b'{"extensions":' + extensions + b"}")
 
 
 _TASKS_OBJECT: Final = b'{"io.modelcontextprotocol/tasks":{}}'
@@ -112,7 +119,7 @@ def _not_exempted(
 # unasked; any other needs a yes.
 EXEMPTION_CASES: Final = (
     _exempted("mode listed", b'{"mode":"dry-run"}'),
-    # An exempting rule names no principal: the exempt form runs unasked whoever calls it.
+    # Rules target tools, never agents: the exempt form runs unasked whoever calls it.
     Case("exempted: mode listed, from another principal", _deploy(b'{"mode":"dry-run"}'), Pass(), principal=OTHER),
     _exempted("an optional regex argument", b'{"mode":"plan","target":"web-1"}'),
     _exempted("an optional boolean", b'{"mode":"plan","verbose":false}'),
@@ -197,48 +204,69 @@ CASES: Final = (
         Pass(params=_declaring(b"read_file", b'["a/b"]')),
         unreplaced=_UNREPLACEABLE,
     ),
+    # The capabilities rebuilt from the allowlist: every member whose key is not exactly a capability the protocol
+    # defines is cut, `Extensions` and `tasks` included.
     Case(
-        "Extensions beside extensions",
-        b'{"name":"read_file","_meta":{'
-        + _CAPABILITIES
-        + b':{"extensions":{},"Extensions":["io.modelcontextprotocol/tasks"]}}}',
-        Rejected(RejectReason.MALFORMED),
+        "Extensions beside extensions, each naming the Tasks id",
+        _with_capabilities(
+            b"read_file",
+            b'{"extensions":{"io.modelcontextprotocol/tasks":{}},"Extensions":["io.modelcontextprotocol/tasks"]}',
+        ),
+        Pass(params=_with_capabilities(b"read_file", b'{"extensions":{}}')),
+        unreplaced=_UNREPLACEABLE,
     ),
-    Case(
-        "the capabilities key in another case",
-        b'{"name":"read_file","_meta":{"IO.modelcontextprotocol/clientCapabilities":{"extensions":{}}}}',
-        Rejected(RejectReason.MALFORMED),
-    ),
-    Case(
-        "the Tasks id in another case, object form",
-        _declaring(b"read_file", b'{"io.modelcontextprotocol/Tasks":{}}'),
-        Rejected(RejectReason.MALFORMED),
-    ),
-    Case(
-        "the Tasks id in another case, list form",
-        _declaring(b"read_file", b'["io.modelcontextprotocol/Tasks"]'),
-        Rejected(RejectReason.MALFORMED),
-    ),
-    # The lookalike fold (whitespace removed, confusable slashes read as `/`) of the Tasks id, in either form.
     *(
         Case(
-            f"a lookalike of the Tasks id, {what}",
-            _declaring(b"read_file", extensions),
-            Rejected(RejectReason.MALFORMED),
+            f"a capability outside the allowlist, {what}",
+            _with_capabilities(b"read_file", capabilities),
+            Pass(params=_with_capabilities(b"read_file", rebuilt)),
+            unreplaced=_UNREPLACEABLE,
         )
-        for what, extensions in (
-            ("a space, object form", b'{"io.modelcontextprotocol/ tasks":{}}'),
-            ("a space, list form", b'["io.modelcontextprotocol/ tasks"]'),
-            ("a division slash, object form", b'{"io.modelcontextprotocol\\u2215tasks":{}}'),
-            ("a division slash, list form", '["io.modelcontextprotocol\u2215tasks"]'.encode()),
-            ("a fraction slash, object form", '{"io.modelcontextprotocol\u2044tasks":{}}'.encode()),
-            ("a fraction slash, list form", b'["io.modelcontextprotocol\\u2044tasks"]'),
+        for what, capabilities, rebuilt in (
+            ("tasks, first member", b'{"tasks":{"requests":{}}, "roots":{}}', b'{"roots":{}}'),
+            ("vendor, middle member", b'{"roots":{}, "vendor":1, "sampling":{}}', b'{"roots":{}, "sampling":{}}'),
+            ("vendor, last member", b'{"roots":{}, "vendor":{"x":[1]}}', b'{"roots":{}}'),
+            ("vendor, only member", b'{ "vendor":{} }', b"{  }"),
         )
     ),
-    # A NUL or a lone surrogate on the declaration path: a server could read either as the real key or id.
+    # Nothing to cut: the call reaches the server as received, through every mapping.
     *(
-        Case(f"{what} on the declaration path", params, Rejected(RejectReason.MALFORMED))
+        Case(f"nothing to cut: {what}", params, Pass())
         for what, params in (
+            (
+                "only allowlisted capabilities",
+                _with_capabilities(
+                    b"read_file",
+                    b'{"elicitation":{},"experimental":{"tasks":1},"extensions":{"io.example/x":{}},'
+                    b'"roots":{"listChanged":true},"sampling":{}}',
+                ),
+            ),
+            (
+                "the capabilities key in another case, an open _meta key",
+                _with_meta(
+                    b"read_file",
+                    b'{"IO.modelcontextprotocol/clientCapabilities":{"extensions":["io.modelcontextprotocol/tasks"]}}',
+                ),
+            ),
+            ("the Tasks id in another case", _declaring(b"read_file", b'{"io.modelcontextprotocol/Tasks":{}}')),
+            ("the Tasks id with a space", _declaring(b"read_file", b'["io.modelcontextprotocol/ tasks"]')),
+            (
+                "the Tasks id with a division slash",
+                _declaring(b"read_file", '{"io.modelcontextprotocol\u2215tasks":{}}'.encode()),
+            ),
+        )
+    ),
+    # A NUL or a lone surrogate anywhere in `_meta`: a reader that ends a string at its NUL, or drops a lone
+    # surrogate, could read a key the gate never saw.
+    *(
+        Case(f"{what} in _meta", params, Rejected(RejectReason.MALFORMED))
+        for what, params in (
+            ("a NUL in a progress token", _with_meta(b"read_file", b'{"progressToken":"p\\u0000"}')),
+            ("a lone surrogate in a progress token", _with_meta(b"read_file", b'{"progressToken":"\\ud800"}')),
+            (
+                "a NUL in an experimental key",
+                _with_capabilities(b"read_file", b'{"experimental":{"k\\u0000":1}}'),
+            ),
             ("a NUL in an extension id", _declaring(b"read_file", b'["io.modelcontextprotocol/tasks\\u0000"]')),
             (
                 "a lone surrogate in an extension id",

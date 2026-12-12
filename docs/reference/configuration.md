@@ -220,23 +220,18 @@ gate:
     hook_timeout: 10s # default; the gateway's own timeout on the hook
     principal_key: principal
     exposed_wait_tool: approvals-wait_approval_wait
-    attributes: # leave out to give policy no attributes; name: its key path into the processor's metadata
-      tenant: [jwt, tenant]
   ext_authz:
     listener: { host: 0.0.0.0, port: 9445, tls: { cert: /etc/tool-approvals/gate.pem, key: /etc/tool-approvals/gate-key.pem } }
     hook_timeout: 70s # no default: raise Envoy's ext_authz timeout to match
     principal_path: [envoy.filters.http.jwt_authn, payload, sub] # filter name, then keys
     server_key: server # default; the route's context_extensions key naming its server
     exposed_wait_tool: approval_wait # Envoy does not prefix tool names
-    attributes: # name: exactly one of metadata (filter name, then keys) or context_extension (a key)
-      tenant: { metadata: [envoy.filters.http.jwt_authn, payload, tenant] }
-      zone: { context_extension: zone }
   policy:
     kind: rules
-    rules: # first match wins; principal, server, tool and attributes are case-sensitive patterns (default "*")
+    rules: # first match wins; rules target tools: server and tool, each a case-sensitive glob (default "*")
       - { server: files, tool: "delete_*", require: reviewed }
-      - { server: billing, attributes: { tenant: "blue" }, require: reviewed } # every mapping must map tenant
-      - { principal: "ci-*", server: "*", tool: "*", require: none }
+      - { server: billing, require: reviewed }
+      - { server: "*", tool: "read_*", require: none }
     default: none
 ```
 
@@ -250,7 +245,7 @@ gate:
     kind: rules
     rules:
       - server: [builds]                     # an exempting rule names server and tool as a list or {regex: …},
-        tool: [deploy]                       # and no principal: it applies to every agent
+        tool: [deploy]                       # never a glob
         require: reviewed                    # an exemption only sits on a rule that requires approval
         no_approval_when:                    # one or more whitelists; a call that fits any one runs unasked
           - arguments:
@@ -261,16 +256,16 @@ gate:
     default: none
 ```
 
-**Name matchers.** `principal`, `server` and `tool`, on every rule, take one of three forms: a string is a glob
+**Name matchers.** `server` and `tool`, on every rule, take one of three forms: a string is a glob
 (fnmatch, case-sensitive, as before); a list holds exact names; `{regex: …}` is an RE2 pattern matched against the
 whole name. On a rule with `no_approval_when`, `server` and `tool` must be given, each as a list or a regex, never
 a glob: a new server or tool gains no unasked call until it is named.
 
-**Exempting rules name no principal.** An exemption is a property of the tool and its arguments, the same for every
-agent: approval rules say which tools need a person, and no agent is exempted over another. Which agents may call a
-tool at all is the gateway's authorization, so an agent that should not use a tool has it disabled there. A rule
-with `no_approval_when` that gives `principal` in any form, the glob `'*'` included, is refused at load; left out,
-the rule matches every principal, as any rule without the key does.
+**Rules target tools, never agents.** A rule has four keys: `server`, `tool`, `require` and `no_approval_when`.
+Approval rules say which tools need a person, the same for every agent, and an exemption is a property of the tool
+and its arguments: no agent is exempted over another. Which agents may call a tool at all is the gateway's
+authorization, so an agent that should not use a tool has it disabled there. A rule that still gives `principal` or
+`attributes` is refused at load as an unknown key.
 
 **Matching.** When the matched rule has `no_approval_when`, the call runs without approval if, and only if, it fits
 at least one whitelist: **every** key of `arguments` is named in it (exact code points), **every** named argument
@@ -318,19 +313,16 @@ as narrow as the tool allows.
 | `check_budget` | The whole check (policy, claim, request) must finish within it, or the call is refused as `unavailable`. Must be below every `hook_timeout`. When the gateway's hook sends a gRPC deadline, the check finishes 250 ms before it instead, if that is sooner, so the verdict still reaches the gateway; a deadline with less than 250 ms left is refused as `unavailable` at once. What is left of it is sent to Approvals as each call's gRPC deadline, and Approvals commits nothing (no yes is spent) once too little of it is left to answer in time. Default `5s` |
 | `approvals` | Approvals' requests listener as a gRPC target (`dns:///host:port`: every address the name resolves to is used in turn), the CA that signed its certificate (system roots when left out), and the gate's bearer |
 | `check_api` | The [Check API](check-api.md): `grpc`, `json`, or both. `exposed_wait_tool` is named in the refusal's words |
-| `ext_mcp` | The [agentgateway](agentgateway.md) hook. `principal_key`: the key in the processor's `metadata` that carries the principal. `hook_timeout`: the gateway's own timeout on the hook (agentgateway's default is 10 s). `attributes`: each gateway attribute policy may read, by name, with its key path (one or more keys) into the processor's `metadata`. Default none |
-| `ext_authz` | The [Envoy](envoy.md) hook. `hook_timeout` has no default: set Envoy's `ext_authz` timeout to it. `principal_path`: the filter's dynamic-metadata namespace, then the keys down to the principal string. `server_key`: the `context_extensions` key naming the route's server. `attributes`: each gateway attribute policy may read, by name, from exactly one source: `metadata` (a filter's namespace, then at least one key) or `context_extension` (a key of the route's `context_extensions`). Default none |
-| `policy` | `kind: rules` is the built-in policy; AuthZEN and OPA adapters are planned (milestone 5). A rule is considered when its principal, server and tool matchers all match (a glob, a list of exact names, or `{regex: …}`: [name matchers](#argument-exemptions-no_approval_when)); it then matches when each of its `attributes` patterns matches the gateway attribute of that name. The first matching rule decides; with none matching, `default` does. A considered rule naming an attribute the call does not carry refuses the call as `unavailable`. `require` names a requirement, or `none` for no approval |
+| `ext_mcp` | The [agentgateway](agentgateway.md) hook. `principal_key`: the key in the processor's `metadata` that carries the principal. `hook_timeout`: the gateway's own timeout on the hook (agentgateway's default is 10 s) |
+| `ext_authz` | The [Envoy](envoy.md) hook. `hook_timeout` has no default: set Envoy's `ext_authz` timeout to it. `principal_path`: the filter's dynamic-metadata namespace, then the keys down to the principal string. `server_key`: the `context_extensions` key naming the route's server |
+| `policy` | `kind: rules` is the built-in policy; AuthZEN and OPA adapters are planned (milestone 5). A rule matches when its server and tool matchers both match (a glob, a list of exact names, or `{regex: …}`: [name matchers](#argument-exemptions-no_approval_when)). The first matching rule decides; with none matching, `default` does. `require` names a requirement, or `none` for no approval |
 
 Each mapping listener is optional; a gate serves the ones present. `exposed_wait_tool` is the wait tool's name as
 agents see it through that gateway: with agentgateway's `prefixMode: always` it is `<wait_route.server>_<tool>`;
 Envoy routes each server on its own path and does not prefix, so there it is `wait.tool` itself.
 Every mapping is an optional adapter in front of one gateway-neutral core: the core sees only the principal, the
-server, the gateway attributes and the hook's deadline, never a gateway's own keys.
-Gateway attributes are the gate's own names for values a gateway attested: each mapping copies only the
-attributes its `attributes` lists, and a source that is missing or not a string leaves that attribute out. A
-Check API caller sends its own `gateway_attributes`. Every attribute a rule reads must be mapped by every enabled
-`ext_mcp` and `ext_authz` mapping, so a rule means the same behind each gateway.
+server, the hook's deadline and whether the gateway can replace params, never a gateway's own keys. Policy sees
+only the server, the tool and the arguments.
 
 ## `wait`
 
@@ -473,19 +465,15 @@ Besides each value's grammar and the unknown-key and duplicate-key refusals:
   `gate.ext_authz.listener`, `wait.listeners.mcp`, `approvals.listeners.requests`, `approvals.listeners.answers_grpc`,
   `approvals.listeners.answers_json`, `approvals.listeners.admin`) has `tls`.
 - `gate.check_budget` below every configured `hook_timeout`; every policy `require` and `default` a known
-  requirement or `none`; every attribute a policy rule reads mapped by each enabled `gate.ext_mcp` and
-  `gate.ext_authz`, and supplied by at least one enabled mapping (the Check API counts: its caller sends them);
-  each `gate.ext_authz.attributes` entry names exactly one of `metadata` or `context_extension`.
+  requirement or `none`. A rule has no `principal` or `attributes`, and `gate.ext_mcp` and `gate.ext_authz` no
+  `attributes` (`Extra inputs are not permitted`).
 - Every `{regex: …}` and argument `regex`, on any rule: compiles under RE2 and does not set the `i` flag.
 - A rule with `no_approval_when` (paths `gate.policy.rules[i]`, `…no_approval_when[j]`, `…arguments.<name>`):
   requires approval (`an exemption needs a rule that requires approval`); its `server` does not match the wait
-  route's server (`the rule's server matches the wait route, which is decided before policy`); gives no
-  `principal` in any form (`an exempting rule names no principal: it applies to every agent, and who may call the
-  tool is the gateway's authorization`); names `server` and `tool` each as a list or a regex (`an exempting rule
+  route's server (`the rule's server matches the wait route, which is decided before policy`); names `server` and `tool` each as a list or a regex (`an exempting rule
   names this as a list or a regex, not a glob`, also when one is left out); when both are lists, not every listed
-  pair is matched by earlier rules without `attributes` whose `principal` is `'*'`, written or left out (`rules[k]
-  decides every call this rule names, so its exemptions never apply`; a regex, an earlier rule with attributes, or
-  an earlier rule naming principals is not judged); each regex there clears the match-anything floor
+  pair is matched by earlier rules (`rules[k] decides every call this rule names, so its exemptions never apply`; a
+  rule naming a regex is not judged); each regex there clears the match-anything floor
   (`matches anything`); `no_approval_when` not empty and no whitelist the same as another
   (`the same whitelist as no_approval_when[k]`, whatever the order of its arguments and values).
 - Each exempt argument: exactly one of `values` and `regex` (`give exactly one of values and regex`); `values` not

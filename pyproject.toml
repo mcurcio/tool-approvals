@@ -364,7 +364,7 @@ forbidden_modules = [
 id = "C10-independent"
 name = "the gateway adapters import none of each other"
 type = "independence"
-# Each adapter shares only the neutral helpers beside it (attributes, errors, grants).
+# Each adapter shares only the neutral helpers beside it (metadata, errors, grants).
 modules = [
     "tool_approvals.gate.mappings.check_api",
     "tool_approvals.gate.mappings.ext_mcp",
@@ -378,7 +378,7 @@ type = "forbidden"
 source_modules = [
     "tool_approvals.gate.mappings.check_api",
     "tool_approvals.gate.mappings.ext_mcp",
-    "tool_approvals.gate.mappings.attributes",
+    "tool_approvals.gate.mappings.metadata",
     "tool_approvals.gate.mappings.errors",
     "tool_approvals.gate.mappings.grants",
 ]
@@ -391,7 +391,7 @@ type = "forbidden"
 source_modules = [
     "tool_approvals.gate.mappings.check_api",
     "tool_approvals.gate.mappings.ext_authz",
-    "tool_approvals.gate.mappings.attributes",
+    "tool_approvals.gate.mappings.metadata",
     "tool_approvals.gate.mappings.errors",
     "tool_approvals.gate.mappings.grants",
 ]

@@ -94,7 +94,7 @@ class WaitRouteView:
 
 @dataclass(frozen=True, slots=True)
 class NameMatcher:
-    """What a rule's principal, server or tool matches: a glob, a set of exact names, or an RE2 pattern matched in
+    """What a rule's server or tool matches: a glob, a set of exact names, or an RE2 pattern matched in
     full. Exactly one of the three is set (refused at construction otherwise)."""
 
     glob: str | None
@@ -124,11 +124,9 @@ class ExemptionView:
 
 @dataclass(frozen=True, slots=True)
 class RuleView:
-    principal: NameMatcher
     server: NameMatcher
     tool: NameMatcher
     require: RequirementName | None  # None: no approval needed
-    attributes: Mapping[str, str]  # gateway attribute name → fnmatch pattern, matched case-sensitively
     exemptions: tuple[ExemptionView, ...]  # () unless `no_approval_when`
 
 
@@ -151,15 +149,6 @@ class ExtMcpView:
     hook_timeout: timedelta  # the gateway's own timeout on the hook; check_budget is below it
     principal_key: str  # the metadata_context key holding the attested principal
     exposed_wait_tool: str
-    attributes: Mapping[str, tuple[str, ...]]  # gateway attribute name → key path into metadata_context
-
-
-@dataclass(frozen=True, slots=True)
-class ExtAuthzAttributeView:
-    """Exactly one source is set."""
-
-    metadata: tuple[str, ...] | None  # filter name, then keys, into the request's dynamic metadata
-    context_extension: str | None  # a context_extensions key
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,7 +158,6 @@ class ExtAuthzView:
     principal_path: tuple[str, ...]  # filter name, then keys, into the request's dynamic metadata
     server_key: str  # the context_extensions key naming the route's server
     exposed_wait_tool: str
-    attributes: Mapping[str, ExtAuthzAttributeView]  # gateway attribute name → its source
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,7 +323,6 @@ def gate_view(cfg: "ConfigFile", env: Mapping[str, str]) -> GateView:
             hook_timeout=gate.ext_mcp.hook_timeout,
             principal_key=gate.ext_mcp.principal_key,
             exposed_wait_tool=gate.ext_mcp.exposed_wait_tool,
-            attributes=MappingProxyType(dict(gate.ext_mcp.attributes)),
         ),
         ext_authz=None
         if gate.ext_authz is None
@@ -345,21 +332,13 @@ def gate_view(cfg: "ConfigFile", env: Mapping[str, str]) -> GateView:
             principal_path=gate.ext_authz.principal_path,
             server_key=gate.ext_authz.server_key,
             exposed_wait_tool=gate.ext_authz.exposed_wait_tool,
-            attributes=MappingProxyType(
-                {
-                    name: ExtAuthzAttributeView(source.metadata, source.context_extension)
-                    for name, source in gate.ext_authz.attributes.items()
-                }
-            ),
         ),
         policy=RulesView(
             rules=tuple(
                 RuleView(
-                    name_matcher(rule.principal),
                     name_matcher(rule.server),
                     name_matcher(rule.tool),
                     _required(rule.require),
-                    MappingProxyType(dict(rule.attributes)),
                     tuple(exemption_view(exemption) for exemption in rule.no_approval_when or ()),
                 )
                 for rule in gate.policy.rules
@@ -605,7 +584,7 @@ def _optional_listener(listener: Listener | None) -> ListenerView | None:
 
 
 def name_matcher(field: NameMatcherField) -> NameMatcher:
-    """A rule's principal, server or tool as its matcher: a string is a glob, a tuple exact names, `{regex: ...}`
+    """A rule's server or tool as its matcher: a string is a glob, a tuple exact names, `{regex: ...}`
     a compiled full match."""
     if isinstance(field, str):
         return NameMatcher(field, None, None)

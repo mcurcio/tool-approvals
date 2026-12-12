@@ -8,7 +8,7 @@ ticket, a person reviews the exact call and answers, and the agent repeats the c
 Policy, approval routing and the surfaces people answer on are yours to choose.
 
 > **Status: milestone 3 is built, the first deployable release.** Milestones 1 to 3 are built: the Check API, the
-> agentgateway and Envoy adapters, gateway-attribute policy, the rules-file policy, Approvals on Postgres, the wait
+> agentgateway and Envoy adapters, the rules-file policy, Approvals on Postgres, the wait
 > tool with MCP Tasks, the desk with step-up sign-in, the Answers API for integrated surfaces, the audit report,
 > event delivery to channels and Web Push, and a compose file and a Helm chart released with the image. What is
 > still planned is marked so on this page and in the [roadmap](#roadmap). Releases stay on `0.x` until the project
@@ -50,8 +50,8 @@ one vendor's gateway. tool-approvals instead uses the shape every gateway hook a
 | **Approvals** | Owns approvals, requirements, waits, answers, deadlines, events and the audit report, in Postgres | Run a tool; decide what needs approval |
 
 **Gateways are adapters behind one port.** The gate's core (policy, the claim, the request to Approvals) knows one
-gateway-neutral port: a gateway context (the attested principal and server, the gateway attributes a deployment
-chose to map, and the hook's deadline) plus the exact params bytes. Each gateway's adapter (`ext_mcp`,
+gateway-neutral port: a gateway context (the attested principal and server, the hook's deadline, and whether the
+gateway can forward replaced params) plus the exact params bytes. Each gateway's adapter (`ext_mcp`,
 `ext_authz`, the Check API) only translates its hook into that port and the verdict back into the gateway's
 encoding. Every adapter is optional, none is required, and no core module imports a gateway's types; CI enforces
 that with an import contract. A gateway with no first-party adapter uses the Check API.
@@ -123,21 +123,22 @@ token over TLS or by mTLS.
 service CheckService { rpc Check(CheckRequest) returns (CheckResponse); }   // also POST /v1/check as proto3 JSON
 
 message CheckRequest {
-  string principal = 1;                        // the gateway's authentication of the agent, never the call body
-  string server = 2;                           // the gateway's route, never the call body
-  bytes params = 3;                            // the exact JSON-RPC params bytes, forwarded unchanged except on pass_with_params
-  map<string, string> gateway_attributes = 4;  // opaque values from the gateway's own metadata, for policy
-  bool replaces_params = 5;                    // the gateway can forward other params in their place (pass_with_params)
+  reserved 4;                    // gateway_attributes, removed in 0.x; its number and name stay reserved
+  reserved "gateway_attributes";
+  string principal = 1;          // the gateway's authentication of the agent, never the call body
+  string server = 2;             // the gateway's route, never the call body
+  bytes params = 3;              // the exact JSON-RPC params bytes, forwarded unchanged except on pass_with_params
+  bool replaces_params = 5;      // the gateway can forward other params in their place (pass_with_params)
 }
 ```
 
 | Verdict | Meaning | The gateway |
 |---|---|---|
 | `pass` | No approval needed, or an approval for this exact call was just spent | Forwards the call unchanged |
-| `pass_with_params` | As `pass`, for a call that declared Tasks, sent only where the request set `replaces_params` | Forwards the call with `forward_params`, the params with the declaration cut out |
+| `pass_with_params` | As `pass`, for a call whose client capabilities needed a cut (the Tasks extension, or a capability the protocol does not define), sent only where the request set `replaces_params` | Forwards the call with `forward_params`, the params with the client capabilities rebuilt |
 | `pending` (ticket) | Approval requested | Refuses with `agent_text`: wait on the ticket, then repeat |
 | `refused` | A person said no; the no stands until the answer deadline ends | Refuses, quoting the comment |
-| `rejected` (reason) | The call breaks the call rules: malformed, too large, or it asks to run as a Task (or declares Tasks where the gateway cannot replace the params) | Refuses |
+| `rejected` (reason) | The call breaks the call rules: malformed, too large, or it asks to run as a Task (or carries client capabilities that need a cut where the gateway cannot replace the params) | Refuses |
 | `queue_full` | The caller has too many approvals waiting | Refuses |
 | `unavailable` | A dependency failed or the time budget ran out | Refuses: **fail closed** |
 
@@ -154,10 +155,11 @@ approved.
 
 ## Bring your own policy and routing
 
-- **Policy** answers one question per call: "no approval needed" or "requires *requirement*". The built-in rules
-  file matches principal, server and tool patterns, and patterns on **gateway attributes**: string values (a
-  tenant, a zone) each adapter copies from its gateway's metadata under names you choose, so a rule means the same
-  behind every gateway. AuthZEN and OPA adapters are planned (milestone 5).
+- **Policy** answers one question per call: "no approval needed" or "requires *requirement*". Rules target tools,
+  never agents: the built-in rules file matches server and tool (a glob, a list of names or a regex), and a rule
+  may exempt exact argument forms (`no_approval_when`). Which agents may call a tool at all is the gateway's
+  authorization; an agent that should not reach a tool has it disabled there. AuthZEN and OPA adapters are planned
+  (milestone 5).
 - **Requirements** say who may answer and how strongly they must have signed in: approver groups, allowed answer
   surfaces, a minimum assurance level (from the identity provider's `acr` claim), a maximum sign-in age, an
   answer deadline and a use window.
@@ -215,9 +217,11 @@ The [system design](docs/design/system.md#design-rules), the
 A client that declares the [Tasks extension](https://modelcontextprotocol.io/seps/2663-tasks-extension) gets a
 **Wait Task** from `approval_wait` and polls `tasks/get` until the approval is decided; other clients get a held
 wait ([the wait tool](docs/reference/wait.md)). The gated call itself is not turned into a Task: behind a gateway, `tasks/*` follow-ups can skip the
-gateway's hook, so a call that asks to run as a Task is refused. A call that only declares the extension has the
-declaration cut out where the gateway can forward replaced params (agentgateway, and a Check API caller that sets
-`replaces_params`), and is refused where it cannot (Envoy, and a Check API caller that does not). Neither applies to
+gateway's hook, so a call that asks to run as a Task is refused. A call's client capabilities are rebuilt from the
+five the protocol defines (`elicitation`, `experimental`, `extensions`, `roots`, `sampling`), with the Tasks
+extension cut out of `extensions`, where the gateway can forward replaced params (agentgateway, and a Check API
+caller that sets `replaces_params`); a call that needs such a cut is refused where it cannot (Envoy, and a Check API
+caller that does not). Neither applies to
 the wait tool's own calls. A later executor that returns the gated call as a
 Task has a reserved place in the contracts and needs no breaking change.
 
@@ -227,7 +231,7 @@ Task has a reserved place in the contracts and needs no breaking change.
 |---|---|---|
 | 0 | Package skeleton, import contracts, CI, release automation, the shared call parser, these docs | Built |
 | 1 | Tracer: Check API (gRPC and JSON), `ext_mcp` and minimal `ext_authz` mappings, rules-file policy, config with floor and registry, Approvals on Postgres, held wait and Wait Task create and get, minimal desk with step-up | Built |
-| 2 | Gateway breadth: gateways as optional adapters behind one port, full `ext_authz` classification, gateway-attribute policy, mTLS, inbound deadlines, one conformance suite for every adapter, the answer's moment re-checked at claim | Built |
+| 2 | Gateway breadth: gateways as optional adapters behind one port, full `ext_authz` classification, gateway-attribute policy (removed in 0.x: rules target tools), mTLS, inbound deadlines, one conformance suite for every adapter, the answer's moment re-checked at claim | Built |
 | 3 | Approvers' side: complete desk, Answers API for integrated surfaces, audit report, event delivery to channels, Web Push, retention, compose file and Helm chart. **The first deployable release** | Built |
 | 4 | Wait Tasks complete: cancel, replacement, caps, time to live, long holds through Envoy | Planned |
 | 5 | AuthZEN and OPA policy adapters | Planned |

@@ -134,13 +134,13 @@ ROWS: Final = (
         Row(f"pass-notification-{m}", _notification(m), PassOn())
         for m in ("unknown/thing", "tasks/cancel", "notifications")
     ),
-    # A method that only reads as tools/call (case, padding, a confusable slash) is refused, never passed unchecked.
+    # Method names are exact: one that only resembles tools/call (case, padding, a confusable slash) is another
+    # method, passed on unchecked like any other.
     *(
-        Row(f"lookalike-{i}", _rpc(m, b'"l-1"'), Deny(MALFORMED, b'"l-1"'))
+        Row(f"lookalike-{i}", _rpc(m, b'"l-1"'), PassOn())
         for i, m in enumerate(("Tools/call", "tools/call ", "tools\u2215call", "tools\uff0fcall"))
     ),
-    # Refused as the notification it is: HTTP 400, no id (a body with no readable message keeps 200 and id null).
-    Row("lookalike-notification", _notification("Tools/call"), Deny(MALFORMED, b"", notification=True)),
+    Row("lookalike-notification", _notification("Tools/call"), PassOn()),
     # The wait server's route is classified as any route's: the checker passes its tools/call (CheckCore.check),
     # and every message passed on there carries the attested principal too (CheckCore.unchecked).
     Row("wait-server", tools_call(FREE), ToCheck(FREE, b"7"), server=ROUTE.server),

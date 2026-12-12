@@ -250,7 +250,7 @@ Each is one config value; the defaults are placeholders until measured.
 | database (DSN, direct, no transaction pooler) | approvals | — |
 | identity provider, desk (client, session and form keys) | approvals | Issuer form; keys present and at least 32 bytes |
 | `assurance`, `floor`, `requirements`, `surfaces` | gate (names only), approvals | Requirement ≥ floor; known surfaces; cap ≥ minimum wherever a surface is allowed |
-| policy | gate | Rules name known requirements; every gateway attribute a rule reads is mapped by every enabled `ext_mcp` and `ext_authz` adapter, and supplied by at least one enabled adapter (the Check API's caller sends its own) |
+| policy | gate | Rules name known requirements; a rule targets tools (`server`, `tool`, `require`, `no_approval_when`), never agents |
 | retention | approvals | Retention ≥ the longest answer deadline + use window |
 | channels (including Web Push keys and allowed push origins), telemetry (milestone 3) | approvals | Retention ≥ delivery give-up horizon |
 
@@ -276,7 +276,7 @@ Approvals, channel lag and dead letters. Arguments, words, comments and wait ids
 | `LISTEN` lost | Waits delayed until reconnect; that Approvals replica reports not ready | — | Reconnect wakes every feed |
 | Channel receiver | — | No notice; the desk works | The channel resumes from its position |
 | Identity provider | — | Cannot sign in; requests reach their deadline | The provider returns |
-| Missing principal, unknown requirement or verdict kind, unclassifiable request, a gateway attribute a rule reads missing from the call | That call refused | — | Fix the configuration |
+| Missing principal, unknown requirement or verdict kind, unclassifiable request | That call refused | — | Fix the configuration |
 
 ## Deploying it
 

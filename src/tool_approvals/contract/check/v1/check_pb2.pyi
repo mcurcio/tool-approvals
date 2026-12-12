@@ -3,10 +3,8 @@
 isort:skip_file
 The Check API: gRPC, and proto3 JSON at POST /v1/check."""
 
-from collections import abc as _abc
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import message as _message
-from google.protobuf.internal import containers as _containers
 from tool_approvals.contract.calls.v1 import calls_pb2 as _calls_pb2
 import builtins as _builtins
 import sys
@@ -23,30 +21,9 @@ DESCRIPTOR: _descriptor.FileDescriptor
 class CheckRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
-    @_typing.final
-    class GatewayAttributesEntry(_message.Message):
-        DESCRIPTOR: _descriptor.Descriptor
-
-        KEY_FIELD_NUMBER: _builtins.int
-        VALUE_FIELD_NUMBER: _builtins.int
-        key: _builtins.str
-        value: _builtins.str
-        def __init__(
-            self,
-            *,
-            key: _builtins.str = ...,
-            value: _builtins.str = ...,
-        ) -> None: ...
-        _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
-        def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-        _ClearFieldArgType: _TypeAlias = _typing.Literal["key", b"key", "value", b"value"]  # noqa: Y015
-        def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
-        def WhichOneof(self, oneof_group: _Never) -> None: ...
-
     PRINCIPAL_FIELD_NUMBER: _builtins.int
     SERVER_FIELD_NUMBER: _builtins.int
     PARAMS_FIELD_NUMBER: _builtins.int
-    GATEWAY_ATTRIBUTES_FIELD_NUMBER: _builtins.int
     REPLACES_PARAMS_FIELD_NUMBER: _builtins.int
     principal: _builtins.str
     """The gateway's authentication of the agent, never the call body."""
@@ -58,22 +35,17 @@ class CheckRequest(_message.Message):
     """
     replaces_params: _builtins.bool
     """The caller can forward params other than the ones it sent (pass_with_params). Default false."""
-    @_builtins.property
-    def gateway_attributes(self) -> _containers.ScalarMap[_builtins.str, _builtins.str]:
-        """Opaque, from the gateway's own metadata (policy input)."""
-
     def __init__(
         self,
         *,
         principal: _builtins.str = ...,
         server: _builtins.str = ...,
         params: _builtins.bytes = ...,
-        gateway_attributes: _abc.Mapping[_builtins.str, _builtins.str] | None = ...,
         replaces_params: _builtins.bool = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["gateway_attributes", b"gateway_attributes", "params", b"params", "principal", b"principal", "replaces_params", b"replaces_params", "server", b"server"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["params", b"params", "principal", b"principal", "replaces_params", b"replaces_params", "server", b"server"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

@@ -9,7 +9,6 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
-from types import MappingProxyType
 from typing import Any, Final
 
 import grpc
@@ -25,7 +24,6 @@ from tool_approvals.config.sections import Exemption
 from tool_approvals.config.views import (
     CheckApiView,
     ExemptionView,
-    ExtAuthzAttributeView,
     ExtAuthzView,
     ExtMcpView,
     GateView,
@@ -54,10 +52,8 @@ PRINCIPAL_KEY: Final = "principal"
 JWT_FILTER: Final = "envoy.filters.http.jwt_authn"
 PRINCIPAL_PATH: Final = (JWT_FILTER, "payload", "sub")
 SERVER_KEY: Final = "server"
-TENANT: Final = "blue"  # one tenant claim, as each gateway carries it
-# The one gateway attribute, `tenant`, as each mapping is told where to find it.
-MCP_ATTRIBUTES: Final = MappingProxyType({"tenant": ("jwt", "tenant")})
-AUTHZ_ATTRIBUTES: Final = MappingProxyType({"tenant": ExtAuthzAttributeView((JWT_FILTER, "payload", "tenant"), None)})
+# Metadata the gateways carry beside the principal, which no mapping reads.
+TENANT: Final = "blue"
 ZONE_KEY: Final = "zone"  # a context_extensions entry every ext_authz request carries
 ZONE: Final = "eu-1"
 
@@ -72,18 +68,14 @@ def _matcher(field: str | NameMatcher) -> NameMatcher:
 
 
 def rule(
-    principal: str | NameMatcher,
     server: str | NameMatcher,
     tool: str | NameMatcher,
     require: RequirementName | None,
     *,
     exemptions: tuple[ExemptionView, ...] = (),
-    **attributes: str,
 ) -> RuleView:
-    """A policy rule; a string matcher is a glob; `attributes`: gateway attribute name → pattern."""
-    return RuleView(
-        _matcher(principal), _matcher(server), _matcher(tool), require, MappingProxyType(attributes), exemptions
-    )
+    """A policy rule; a string matcher is a glob."""
+    return RuleView(_matcher(server), _matcher(tool), require, exemptions)
 
 
 # The two whitelists of the configuration reference's example, read through the configuration's own grammar.
@@ -100,13 +92,13 @@ _DEPLOY_ENTRIES: Final[tuple[dict[str, Any], ...]] = (
 DEPLOY_EXEMPTIONS: Final = tuple(exemption_view(Exemption.model_validate(entry)) for entry in _DEPLOY_ENTRIES)
 DEPLOY_WHITELISTS: Final = tuple(exemption.whitelist for exemption in DEPLOY_EXEMPTIONS)
 
-# read_* runs without a yes; ghost_* names a requirement nobody configured; deploy on this server runs without a yes,
-# whoever calls it, in the forms its whitelists name; everything else needs `reviewed`.
+# read_* runs without a yes; ghost_* names a requirement nobody configured; deploy on this server runs without a yes
+# in the forms its whitelists name; everything else needs `reviewed`.
 POLICY: Final = RulesView(
     rules=(
-        rule("*", "*", "read_*", None),
-        rule("*", "*", "ghost_*", GHOST),
-        rule("*", names(SERVER), names("deploy"), REVIEWED, exemptions=DEPLOY_EXEMPTIONS),
+        rule("*", "read_*", None),
+        rule("*", "ghost_*", GHOST),
+        rule(names(SERVER), names("deploy"), REVIEWED, exemptions=DEPLOY_EXEMPTIONS),
     ),
     default=REVIEWED,
 )
@@ -149,7 +141,6 @@ def gate_view(approvals: Any, tls: TlsFiles, budget: timedelta, entries: Sequenc
             hook_timeout=timedelta(seconds=10),
             principal_key=PRINCIPAL_KEY,
             exposed_wait_tool=WAIT_TOOL,
-            attributes=MCP_ATTRIBUTES,
         ),
         ext_authz=ExtAuthzView(
             listener=_listener(tls),
@@ -157,7 +148,6 @@ def gate_view(approvals: Any, tls: TlsFiles, budget: timedelta, entries: Sequenc
             principal_path=PRINCIPAL_PATH,
             server_key=SERVER_KEY,
             exposed_wait_tool=WAIT_TOOL,
-            attributes=AUTHZ_ATTRIBUTES,
         ),
         policy=POLICY,
         requirements=frozenset({REVIEWED}),
@@ -216,7 +206,6 @@ async def _ready(gate: Gate, serving: asyncio.Task[int]) -> None:
 
 def check_request(
     params: bytes,
-    attributes: Mapping[str, str] | None = None,
     *,
     replaces_params: bool = False,
     principal: str = PRINCIPAL,
@@ -226,7 +215,6 @@ def check_request(
         principal=principal,
         server=server,
         params=params,
-        gateway_attributes=dict(attributes or {}),
         replaces_params=replaces_params,
     )
 

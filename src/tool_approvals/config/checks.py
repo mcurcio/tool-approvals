@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Final
 from tool_approvals.config import channel_checks
 from tool_approvals.config.patterns import PatternError, compile_pattern, refuse_match_anything
 from tool_approvals.config.sections import (
-    DEFAULT_PATTERN,
     GATEWAY_ADAPTERS,
     NO_APPROVAL,
     BearerCredential,
@@ -236,7 +235,6 @@ def _gate(cfg: "ConfigFile") -> Iterator[str]:
     for where, name in [*named, ("gate.policy.default", gate.policy.default)]:
         if name != NO_APPROVAL and name not in known:
             yield f"{where}: unknown requirement {name!r}"
-    yield from _rule_attributes(cfg)
     yield from _exemptions(cfg)
 
 
@@ -248,38 +246,15 @@ def _installed(module: str) -> bool:
         return False
 
 
-def _rule_attributes(cfg: "ConfigFile") -> Iterator[str]:
-    """Every attribute a policy rule reads is supplied by every enabled gateway adapter, and by at least one enabled
-    mapping (the Check API's caller sends its own)."""
-    gate = cfg.gate
-    if gate is None:
-        return
-    mapped = {name: set(adapter.attributes) for name, adapter in gate.adapters()}
-    for index, rule in enumerate(gate.policy.rules):
-        for name in rule.attributes:
-            where = f"gate.policy.rules[{index}].attributes.{name}"
-            for mapping, names in mapped.items():
-                if name not in names:
-                    yield f"{where}: not mapped by gate.{mapping}.attributes"
-            if gate.check_api is None and not any(name in names for names in mapped.values()):
-                yield f"{where}: no enabled mapping supplies it"
-
-
 # The keys an exempting rule must name as a list or a regex, never a glob.
 _EXEMPTING_KEYS: Final = ("server", "tool")
-# Why an exempting rule names no principal: an exemption is a property of the tool and its arguments alone.
-_NO_PRINCIPAL: Final = (
-    "an exempting rule names no principal: it applies to every agent, and who may call the tool is the gateway's "
-    "authorization"
-)
 
 
 def _exemptions(cfg: "ConfigFile") -> Iterator[str]:
     """Each rule with `no_approval_when` can take effect and says exactly what it exempts: it requires approval, its
-    server is not the wait route (decided before policy), it gives no `principal` in any form (it applies to every
-    agent), it names server and tool as a list or a regex that clears the match-anything floor, no earlier rule
-    provably decides every call it names, and its whitelists are distinct, each argument regex clearing the floor
-    too."""
+    server is not the wait route (decided before policy), it names server and tool as a list or a regex that clears the
+    match-anything floor, no earlier rule provably decides every call it names, and its whitelists are distinct, each
+    argument regex clearing the floor too."""
     gate = cfg.gate
     if gate is None:
         return
@@ -292,8 +267,6 @@ def _exemptions(cfg: "ConfigFile") -> Iterator[str]:
             yield f"{where}.no_approval_when: an exemption needs a rule that requires approval"
         if cfg.wait_route is not None and name_matcher(rule.server).matches(cfg.wait_route.server):
             yield f"{where}.no_approval_when: the rule's server matches the wait route, which is decided before policy"
-        if "principal" in rule.model_fields_set:
-            yield f"{where}.principal: {_NO_PRINCIPAL}"
         for key in _EXEMPTING_KEYS:
             match getattr(rule, key):
                 case str():
@@ -312,18 +285,12 @@ def _floor(where: str, source: str) -> Iterator[str]:
 
 
 def _shadowed(where: str, earlier: tuple[Rule, ...], rule: Rule) -> Iterator[str]:
-    """When the rule names its server and tool as lists, and every listed pair is matched by an earlier rule with no
-    attributes whose principal is the glob `*` (written or left out), first match wins there for every agent and the
-    exemptions never apply. A regex, an earlier rule with attributes, or an earlier rule naming principals is not
-    judged."""
+    """When the rule names its server and tool as lists, and every listed pair is matched by an earlier rule, first
+    match wins there and the exemptions never apply. A rule naming a regex is not judged."""
     lists = [getattr(rule, key) for key in _EXEMPTING_KEYS]
     if not all(isinstance(names, tuple) for names in lists):
         return
-    deciders = [
-        (name_matcher(other.server), name_matcher(other.tool), index)
-        for index, other in enumerate(earlier)
-        if not other.attributes and other.principal == DEFAULT_PATTERN
-    ]
+    deciders = [(name_matcher(other.server), name_matcher(other.tool), index) for index, other in enumerate(earlier)]
     deciding: set[int] = set()
     for server, tool in itertools.product(*lists):
         first = next((index for s, t, index in deciders if s.matches(server) and t.matches(tool)), None)

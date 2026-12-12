@@ -390,47 +390,23 @@
   env: {}
   expect: ["gate.approvals.credential: the environment variable GATE_APPROVALS_BEARER is unset or empty"]
 
-# ---- gateway attributes: every attribute a rule reads, mapped by every enabled mapping that maps attributes ----
+# ---- rules target tools: no principal or attributes on a rule, no attribute mapping on an adapter ----
 
-- name: a rule attribute neither gateway mapping maps
-  set: { gate.policy.rules.0.attributes: { region: "north" } }
-  expect:
-    - "gate.policy.rules[0].attributes.region: not mapped by gate.ext_mcp.attributes"
-    - "gate.policy.rules[0].attributes.region: not mapped by gate.ext_authz.attributes"
+- name: a rule naming a principal
+  set: { gate.policy.rules.0.principal: [release-bot] }
+  expect: ["gate.policy.rules[0].principal: Extra inputs are not permitted"]
 
-- name: a rule attribute ext_mcp does not map
-  delete: [gate.ext_mcp.attributes.tenant]
-  expect: ["gate.policy.rules[1].attributes.tenant: not mapped by gate.ext_mcp.attributes"]
+- name: a rule naming gateway attributes
+  set: { gate.policy.rules.0.attributes: { tenant: blue } }
+  expect: ["gate.policy.rules[0].attributes: Extra inputs are not permitted"]
 
-- name: a rule attribute ext_authz does not map
-  delete: [gate.ext_authz.attributes.tenant]
-  expect: ["gate.policy.rules[1].attributes.tenant: not mapped by gate.ext_authz.attributes"]
+- name: an ext_mcp attribute mapping
+  set: { gate.ext_mcp.attributes: { tenant: [jwt, tenant] } }
+  expect: ["gate.ext_mcp.attributes: Extra inputs are not permitted"]
 
-- name: a rule attribute no enabled mapping supplies
-  delete: [gate.check_api, gate.ext_mcp, gate.ext_authz]
-  expect: ["gate.policy.rules[1].attributes.tenant: no enabled mapping supplies it"]
-
-- name: a rule attribute only an unenabled check_api could supply, with ext_mcp not mapping it
-  delete: [gate.check_api, gate.ext_authz, gate.ext_mcp.attributes]
-  expect:
-    - "gate.policy.rules[1].attributes.tenant: not mapped by gate.ext_mcp.attributes"
-    - "gate.policy.rules[1].attributes.tenant: no enabled mapping supplies it"
-
-- name: an ext_authz attribute naming both sources
-  set: { gate.ext_authz.attributes.zone: { metadata: [envoy.filters.http.jwt_authn, zone], context_extension: zone } }
-  expect: ["gate.ext_authz.attributes.zone: an ext_authz attribute names exactly one of metadata or context_extension"]
-
-- name: an ext_authz attribute naming neither source
-  set: { gate.ext_authz.attributes.zone: {} }
-  expect: ["gate.ext_authz.attributes.zone: an ext_authz attribute names exactly one of metadata or context_extension"]
-
-- name: an ext_authz metadata source without a key after the filter name
-  set: { gate.ext_authz.attributes.zone: { metadata: [envoy.filters.http.jwt_authn] } }
-  expect: ["gate.ext_authz.attributes.zone.metadata: Tuple should have at least 2 items"]
-
-- name: an ext_mcp attribute with an empty key path
-  set: { gate.ext_mcp.attributes.tenant: [] }
-  expect: ["gate.ext_mcp.attributes.tenant: Tuple should have at least 1 item"]
+- name: an ext_authz attribute mapping
+  set: { gate.ext_authz.attributes: { zone: { context_extension: zone } } }
+  expect: ["gate.ext_authz.attributes: Extra inputs are not permitted"]
 
 - name: a web app icon's sizes not WIDTHxHEIGHT
   set: { approvals.desk.web_app.icons: [{ file: /path/to/icon.png, sizes: "192" }] }
@@ -460,8 +436,8 @@
     FORM_KEY: "fedcba9876543210fedcba9876543210"
   expect: ["approvals.desk.web_app.icons[0].file: cannot read the file /path/to/absent-icon.png"]
 
-# Argument exemptions. Each case appends an exempting rule as rules[3] (deploy on builds, by any principal, unasked
-# with mode dry-run), then breaks one thing in it or beside it.
+# Argument exemptions. Each case appends an exempting rule as rules[3] (deploy on builds, unasked with mode dry-run),
+# then breaks one thing in it or beside it.
 - name: an exemption on a rule that requires no approval
   set:
     gate.policy.rules.3: &exempting { server: [builds], tool: [deploy], require: reviewed, no_approval_when: [{ arguments: { mode: { values: [dry-run] } } }] }
@@ -475,18 +451,6 @@
 - name: an exemption on a rule whose server regex matches the wait route
   set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.server: { regex: "approvals-[a-z]+" } }
   expect: ["gate.policy.rules[3].no_approval_when: the rule's server matches the wait route, which is decided before policy"]
-
-- name: an exempting rule naming its principals as a list
-  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.principal: [release-bot] }
-  expect: ["gate.policy.rules[3].principal: an exempting rule names no principal: it applies to every agent, and who may call the tool is the gateway's authorization"]
-
-- name: an exempting rule naming its principals as a regex
-  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.principal: { regex: "release-[a-z]+" } }
-  expect: ["gate.policy.rules[3].principal: an exempting rule names no principal: it applies to every agent, and who may call the tool is the gateway's authorization"]
-
-- name: an exempting rule naming every principal as '*'
-  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.principal: "*" }
-  expect: ["gate.policy.rules[3].principal: an exempting rule names no principal: it applies to every agent, and who may call the tool is the gateway's authorization"]
 
 - name: an exempting rule leaving out its tool
   set: { gate.policy.rules.3: *exempting }
@@ -575,8 +539,8 @@
     - "gate.policy.rules[3].no_approval_when: Tuple should have at least 1 item"
 
 - name: a name matcher that is a number
-  set: { gate.policy.rules.0.principal: 7 }
-  expect: ["gate.policy.rules[0].principal: a name matcher is a glob, a list of names or {regex: PATTERN}"]
+  set: { gate.policy.rules.0.server: 7 }
+  expect: ["gate.policy.rules[0].server: a name matcher is a glob, a list of names or {regex: PATTERN}"]
 
 - name: the same whitelist twice, its values in another order
   set:
@@ -605,10 +569,6 @@
 - name: an exempting rule's name regex that matches anything
   set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.tool: { regex: ".+" } }
   expect: ["gate.policy.rules[3].tool.regex: matches anything"]
-
-- name: an exempting rule's principal regex that matches anything is refused as a principal, not by the floor
-  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.principal: { regex: ".+" } }
-  expect: ["gate.policy.rules[3].principal: an exempting rule names no principal"]
 
 - name: an exempt argument regex that matches anything
   set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.no_approval_when.0.arguments.target: { regex: "[^\n]+", optional: true } }

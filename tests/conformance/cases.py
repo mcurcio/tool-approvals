@@ -23,7 +23,6 @@ from tests.e2e.clients import HttpMcpGateway
 from tests.e2e.hook_recorder import HookCall
 from tests.e2e.modern import ModernMcp, modern_client, result_text
 from tests.e2e.stack import (
-    ATTRIBUTE_GATED,
     EXT_AUTHZ_TIMEOUT,
     GATED_TOOL,
     PRINCIPAL_HEADER,
@@ -46,8 +45,7 @@ from tool_approvals.kernel.calls import (
 from tool_approvals.kernel.requests import TicketError
 from tool_approvals.wait.core.wording import refusal
 
-GATED_SERVER, OTHER_SERVER = TOOL_SERVERS  # GATED_TOOL needs approval on `files`; any call on `notes` from a
-# principal ending ATTRIBUTE_GATED does too (the gateway attribute rule of case 12)
+GATED_SERVER, OTHER_SERVER = TOOL_SERVERS  # GATED_TOOL needs approval on `files`; nothing on `notes` does
 APPROVING_ACR: Final = "2"  # the requirement's minimum level (passkey)
 RECORDED: Final = 303  # the desk's answer, recorded (Post/Redirect/Get)
 # Odd whitespace, escapes, an escaped solidus, non-ASCII and a zero-width space, a number with a trailing zero.
@@ -362,19 +360,6 @@ async def case_11_envoy_checks_tools_call_alone(st: Stack, gateway: GatewayUnder
     assert read["status"] == "working", read
 
 
-async def case_12_gateway_attributes_reach_policy(st: Stack, gateway: GatewayUnderTest) -> None:
-    """Each gateway attests `caller` (the stack maps it from its own source in each mapping); the rule on `notes`
-    gates a caller ending ATTRIBUTE_GATED, so the same call needs approval for one principal and runs for another."""
-    gated, free = f"{gateway.name}-12{ATTRIBUTE_GATED}", f"{gateway.name}-12"
-    ticket = ticket_of(await gateway.call(gated, OTHER_SERVER, "echo", b'{"n":12}'))
-    stored = await st.store.approval(ticket)
-    assert stored is not None
-    assert (stored.principal, stored.server, stored.tool) == (gated, OTHER_SERVER, "echo")
-    ran = await gateway.call(free, OTHER_SERVER, "echo", b'{"n":12}')
-    assert ran.ran, ran
-    assert await st.store.tickets(free) == []
-
-
 async def case_13_agent_credentials_never_reach_the_gate(st: Stack, gateway: GatewayUnderTest) -> None:
     """The agent's Authorization and Cookie headers never reach the gate's hook: agentgateway's
     `requestHeaders.disallowed`, Envoy's ext_authz `disallowed_headers`. Both gateways' JWT checks already strip
@@ -439,7 +424,6 @@ GOLDEN: Final[tuple[tuple[str, str, str, bytes, str], ...]] = (
         b'{"name":"delete_file","arguments":{"a":"' + b"x" * MAX_PARAMS_BYTES + b'"}}',
         "rejected",
     ),
-    ("gated by an attribute", ATTRIBUTE_GATED, OTHER_SERVER, b'{"name":"echo"}', "pending"),
     # The wait server's route: pass without policy, as through every adapter, even for params rejected elsewhere.
     ("the wait route", "", WAIT_SERVER, b'{"name":"approval_wait","arguments":{},"task":{}}', "pass"),
 )

@@ -1,5 +1,5 @@
 """kernel.calls: the exact `arguments` bytes, the key allow-list, every refusal, and the Tasks rule (a `task` member
-refused, a declaration cut out of the forwarded params, its postcondition)."""
+refused, the client capabilities rebuilt in the forwarded params, its postcondition)."""
 
 import hashlib
 import json
@@ -13,6 +13,7 @@ from hypothesis import strategies as st
 from tool_approvals.kernel import calls
 from tool_approvals.kernel.calls import (
     ALLOWED_PARAMS_KEYS,
+    CLIENT_CAPABILITIES,
     CLIENT_CAPABILITIES_META_KEY,
     MAX_JSON_DEPTH,
     MAX_PARAMS_BYTES,
@@ -24,7 +25,6 @@ from tool_approvals.kernel.calls import (
     declares_tasks,
     parse_call,
 )
-from tool_approvals.kernel.folding import lookalike_fold
 from tool_approvals.kernel.names import Principal, ServerName, ToolName, is_ticket
 
 PRINCIPAL = Principal("agent-1")
@@ -49,9 +49,10 @@ tricky_strings = st.text() | st.builds(
     st.text(max_size=8),
     st.text(max_size=8),
 )
-# A NUL in a `_meta` key is MALFORMED (test_a_fold_variant_on_the_declaration_path_is_malformed).
-meta_keys = tricky_strings.filter(lambda text: "\x00" not in text) | st.just("arguments")
-metas = st.dictionaries(meta_keys, json_values | tricky_strings, max_size=4)
+# A NUL anywhere in `_meta` is MALFORMED (test_a_nul_or_lone_surrogate_anywhere_in_meta_is_malformed).
+meta_strings = tricky_strings.filter(lambda text: "\x00" not in text)
+meta_keys = meta_strings | st.just("arguments")
+metas = st.dictionaries(meta_keys, json_values | meta_strings, max_size=4)
 whitespace = st.sampled_from(["", " ", "\n", "\t ", "\r\n  "])
 
 
@@ -153,19 +154,36 @@ def test_an_unknown_top_level_key_is_malformed(members: list[tuple[str, object]]
     assert _rejected(params) is RejectReason.MALFORMED
 
 
-# ---- The Tasks rule: a `task` member is refused; a declaration is cut out of the forwarded params ----
+# ---- The Tasks rule: a `task` member is refused; the client capabilities are rebuilt in the forwarded params ----
 
 _CAPS = CLIENT_CAPABILITIES_META_KEY
 _ID = TASKS_EXTENSION
 
 
-def _with_extensions(extensions: str) -> bytes:
-    """Params with `extensions` (its exact text) declared, among odd whitespace, non-ASCII arguments and other
-    `_meta` members, so a cut that moved any other byte would show."""
+def _with_capabilities(capabilities: str) -> bytes:
+    """Params with the client capabilities `capabilities` (its exact text), among odd whitespace, non-ASCII arguments
+    and other `_meta` members, so a cut that moved any other byte would show."""
     return (
         '{ "name" : "a",\n "arguments" : {"s": "é€", "n": 1.50},  "_meta" : {"progressToken": 7, '
-        f'"{_CAPS}" : {{"other": true, "extensions" : {extensions}}}, "z": [1]}} }}'
+        f'"{_CAPS}" : {capabilities}, "z": [1]}} }}'
     ).encode()
+
+
+def _with_extensions(extensions: str) -> bytes:
+    """`_with_capabilities` holding an allowlisted capability and `extensions` (its exact text)."""
+    return _with_capabilities(f'{{"sampling": {{}}, "extensions" : {extensions}}}')
+
+
+def _assert_cut(params: bytes, expected: bytes) -> None:
+    parsed = _parsed(params)
+    assert parsed.forward_params == expected
+    again = _parsed(parsed.forward_params)
+    assert again.forward_params is None
+    assert (
+        again.identity
+        == parsed.identity
+        == _parsed(b'{"name":"a","arguments" : {"s": "\xc3\xa9\xe2\x82\xac", "n": 1.50}}').identity
+    )
 
 
 @pytest.mark.parametrize(
@@ -191,16 +209,34 @@ def _with_extensions(extensions: str) -> bytes:
     ],
 )
 def test_a_tasks_declaration_is_cut_out_and_nothing_else_moves(extensions: str, cut: str) -> None:
-    params = _with_extensions(extensions)
-    parsed = _parsed(params)
-    assert parsed.forward_params == _with_extensions(cut)
-    again = _parsed(parsed.forward_params)
-    assert again.forward_params is None
-    assert (
-        again.identity
-        == parsed.identity
-        == _parsed(b'{"name":"a","arguments" : {"s": "\xc3\xa9\xe2\x82\xac", "n": 1.50}}').identity
-    )
+    _assert_cut(_with_extensions(extensions), _with_extensions(cut))
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "rebuilt"),
+    [
+        pytest.param(
+            f'{{"extensions": {{"{_ID}": {{}}}}, "Extensions": {{"{_ID}": {{}}}}}}',
+            '{"extensions": {}}',
+            id="Extensions beside extensions, each naming the Tasks id",
+        ),
+        pytest.param(f'{{"Extensions": ["{_ID}"]}}', "{}", id="Extensions alone"),
+        pytest.param(f'{{"ext\\u200bensions": ["{_ID}"], "roots": {{}}}}', '{"roots": {}}', id="format character"),
+        pytest.param(f'{{"\\uff45xtensions": ["{_ID}"]}}', "{}", id="fullwidth extensions"),
+        pytest.param('{"tasks": {"requests": {}}, "sampling": {}}', '{"sampling": {}}', id="tasks, first member"),
+        pytest.param(
+            '{"roots": {},  "vendor": 1, "sampling": {}}', '{"roots": {},  "sampling": {}}', id="vendor, middle member"
+        ),
+        pytest.param('{"roots": {},"vendor":{"x": [1]}}', '{"roots": {}}', id="vendor, last member"),
+        pytest.param('{ "vendor" : {} }', "{  }", id="vendor, only member"),
+        pytest.param('{"s\\u0061mpling": {}, "x": 1}', '{"s\\u0061mpling": {}}', id="an escaped allowlisted key kept"),
+        pytest.param(
+            f'{{"extensions": ["{_ID}", "a/b"], "vendor": 1}}', '{"extensions": ["a/b"]}', id="the Tasks id and vendor"
+        ),
+    ],
+)
+def test_the_capabilities_are_rebuilt_from_the_allowlist(capabilities: str, rebuilt: str) -> None:
+    _assert_cut(_with_capabilities(capabilities), _with_capabilities(rebuilt))
 
 
 def test_a_declaration_under_an_escaped_meta_key_is_cut() -> None:
@@ -214,19 +250,42 @@ def test_a_declaration_under_an_escaped_meta_key_is_cut() -> None:
     [
         pytest.param("{}", id="empty meta"),
         pytest.param('{"progressToken": "p"}', id="no capabilities"),
+        pytest.param(f'{{"{_CAPS}": {{}}}}', id="empty capabilities"),
+        pytest.param(
+            f'{{"{_CAPS}": {{"elicitation": {{}}, "experimental": {{"Tasks": 1}}, '
+            '"extensions": {"io.example/x": {}}, "roots": {"listChanged": true}, "sampling": {}}}',
+            id="only allowlisted capabilities",
+        ),
         pytest.param(f'{{"{_CAPS}": {{"extensions": {{"io.example/other": {{}}}}}}}}', id="another extension"),
         pytest.param(f'{{"{_CAPS}": {{"extensions": "{_ID}"}}}}', id="extensions a string"),
         pytest.param(f'{{"{_CAPS}": {{"extensions": null}}}}', id="extensions null"),
         pytest.param(f'{{"{_CAPS}": ["extensions", "{_ID}"]}}', id="capabilities a list"),
         pytest.param(f'{{"{_CAPS}": {{"extensions": {{"x": "{_ID}"}}}}}}', id="the id as a value"),
         pytest.param(f'{{"{_ID}": {{}}, "extensions": ["{_ID}"]}}', id="the id off the declaration path"),
-        # Path keys are compared under the key fold only, not the lookalike fold (the design record, new question 2).
+        # Open `_meta` keys are exact: another spelling is another key.
+        pytest.param(f'{{"IO.modelcontextprotocol/clientCapabilities": {{"extensions": ["{_ID}"]}}}}', id="IO. key"),
         pytest.param(
-            '{"io.modelcontextprotocol\u2215clientCapabilities": {"extensions": []}}', id="path key, division slash"
+            f'{{"{_CAPS}": {{}}, "io.modelcontextprotocol/clientcapabilities": {{"tasks": {{}}}}}}', id="key case"
         ),
+        pytest.param(
+            '{"io.modelcontextprotocol\u2215clientCapabilities": {"vendor": 1}}', id="path key, division slash"
+        ),
+        # Extension ids are exact: a look-alike of the Tasks id is another extension.
+        pytest.param(f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol/Tasks": {{}}}}}}}}', id="id case"),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": ["{_ID.upper()}"]}}}}', id="id upper case, list"),
+        pytest.param(
+            f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol/ tasks": {{}}}}}}}}', id="id with a space"
+        ),
+        pytest.param(
+            f'{{"{_CAPS}": {{"extensions": ["io.modelcontextprotocol\u2215tasks"]}}}}', id="id division slash, list"
+        ),
+        pytest.param(
+            f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol/ta\\u00adsks": {{}}}}}}}}', id="id soft hyphen"
+        ),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": ["{_ID}\\t"]}}}}', id="id with a tab, list"),
     ],
 )
-def test_a_meta_declaring_nothing_is_forwarded_as_received(meta: str) -> None:
+def test_a_meta_with_nothing_to_cut_is_forwarded_as_received(meta: str) -> None:
     parsed = _parsed(f'{{"name": "a", "_meta": {meta}}}'.encode())
     assert parsed.forward_params is None
 
@@ -234,53 +293,19 @@ def test_a_meta_declaring_nothing_is_forwarded_as_received(meta: str) -> None:
 @pytest.mark.parametrize(
     "meta",
     [
-        pytest.param(f'{{"{_CAPS}": {{"extensions": {{}}, "Extensions": {{"{_ID}": {{}}}}}}}}', id="Extensions beside"),
-        pytest.param(f'{{"{_CAPS}": {{"Extensions": ["{_ID}"]}}}}', id="Extensions alone"),
-        pytest.param(f'{{"{_CAPS}": {{"ext\\u200bensions": ["{_ID}"]}}}}', id="extensions with a format character"),
-        pytest.param(f'{{"{_CAPS}": {{"\\uff45xtensions": ["{_ID}"]}}}}', id="fullwidth extensions"),
-        pytest.param('{"IO.modelcontextprotocol/clientCapabilities": {"extensions": []}}', id="capabilities case"),
-        pytest.param(
-            f'{{"{_CAPS}": {{}}, "io.modelcontextprotocol/clientcapabilities": {{}}}}', id="capabilities beside"
-        ),
-        pytest.param(f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol/Tasks": {{}}}}}}}}', id="id case"),
-        pytest.param(f'{{"{_CAPS}": {{"extensions": ["io.modelcontextprotocol/Tasks"]}}}}', id="id case, list"),
-        pytest.param(f'{{"{_CAPS}": {{"extensions": ["{_ID}", "{_ID.upper()}"]}}}}', id="exact and variant ids"),
-        pytest.param(
-            f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol/ta\\u00adsks": {{}}}}}}}}', id="id soft hyphen"
-        ),
-        pytest.param(
-            f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol/ tasks": {{}}}}}}}}', id="id lookalike, space"
-        ),
-        pytest.param(
-            f'{{"{_CAPS}": {{"extensions": ["io.modelcontextprotocol/ tasks"]}}}}', id="id lookalike, space, list"
-        ),
-        pytest.param(
-            f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol\\u2215tasks": {{}}}}}}}}',
-            id="id lookalike, division slash",
-        ),
-        pytest.param(
-            f'{{"{_CAPS}": {{"extensions": ["io.modelcontextprotocol\u2215tasks"]}}}}',
-            id="id lookalike, division slash, list",
-        ),
-        pytest.param(
-            f'{{"{_CAPS}": {{"extensions": {{"io.modelcontextprotocol\u2044tasks": {{}}}}}}}}',
-            id="id lookalike, fraction slash",
-        ),
-        pytest.param(
-            f'{{"{_CAPS}": {{"extensions": ["io.modelcontextprotocol\\u2044tasks"]}}}}',
-            id="id lookalike, fraction slash, list",
-        ),
-        pytest.param(
-            f'{{"{_CAPS}": {{"extensions": ["io.modelcontextprotocol/tasks\\t"]}}}}', id="id lookalike, tab, list"
-        ),
-        pytest.param(f'{{"{_CAPS}": {{"extensions": {{"{_ID}\\u0000": {{}}}}}}}}', id="id NUL"),
-        pytest.param(f'{{"{_CAPS}": {{"extensions": ["{_ID}\\udc80"]}}}}', id="id lone surrogate, list"),
-        pytest.param(f'{{"{_CAPS}": {{"extensions\\u0000": ["{_ID}"]}}}}', id="extensions NUL"),
-        pytest.param(f'{{"{_CAPS}\\u0000": {{"extensions": ["{_ID}"]}}}}', id="capabilities NUL"),
-        pytest.param(f'{{"{_CAPS}\\ud800": {{"extensions": ["{_ID}"]}}}}', id="capabilities lone surrogate"),
+        pytest.param('{"progressToken": "p\\u0000"}', id="progress token NUL"),
+        pytest.param('{"progressToken": "\\ud800"}', id="progress token lone surrogate"),
+        pytest.param(f'{{"{_CAPS}": {{"experimental": {{"k\\u0000": 1}}}}}}', id="experimental key NUL"),
+        pytest.param(f'{{"{_CAPS}": {{"experimental": {{"\\udc80": 1}}}}}}', id="experimental key lone surrogate"),
+        pytest.param(f'{{"{_CAPS}\\u0000": {{"extensions": ["{_ID}"]}}}}', id="path key NUL"),
+        pytest.param(f'{{"{_CAPS}": {{"extensions\\ud800": []}}}}', id="path key lone surrogate"),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": {{"{_ID}\\u0000": {{}}}}}}}}', id="extension id NUL"),
+        pytest.param(f'{{"{_CAPS}": {{"extensions": ["{_ID}\\udc80"]}}}}', id="extension id lone surrogate, list"),
+        pytest.param('{"vendor\\u0000": 1}', id="an unknown key NUL"),
+        pytest.param('{"z": [{"y": ["\\u0000"]}]}', id="a deep string NUL"),
     ],
 )
-def test_a_fold_variant_on_the_declaration_path_is_malformed(meta: str) -> None:
+def test_a_nul_or_lone_surrogate_anywhere_in_meta_is_malformed(meta: str) -> None:
     assert _rejected(f'{{"name": "a", "_meta": {meta}}}'.encode()) is RejectReason.MALFORMED
 
 
@@ -312,7 +337,8 @@ def test_other_client_capabilities_are_not_a_task_request() -> None:
 
 
 _RIGHT_SPLICE = calls._splice
-_DECLARING = _with_extensions('{"a/b": 1, "io.modelcontextprotocol/tasks": {}}')
+_DECLARING = _with_extensions('{"a/b": 1, "io.modelcontextprotocol/tasks": {}}')  # the first pass cuts
+_UNKNOWN_CAPABILITY = _with_capabilities('{"sampling": {}, "vendor": 1}')  # only the second pass cuts
 
 
 # Wrong splices, each a different way to fail the postcondition. The seam is the kernel's private `_splice`.
@@ -332,18 +358,23 @@ def _broke_the_json(text: str, items: Sequence[Any], cut: Sequence[bool]) -> str
     return text[: items[0].start] + "{" + text[items[-1].end :]
 
 
+@pytest.mark.parametrize("params", [_DECLARING, _UNKNOWN_CAPABILITY], ids=["first pass", "second pass"])
 @pytest.mark.parametrize("splice", [_left_standing, _moved_outside_meta, _changed_the_arguments, _broke_the_json])
 def test_a_cut_that_fails_its_postcondition_is_refused(
-    splice: Callable[..., str], monkeypatch: pytest.MonkeyPatch
+    splice: Callable[..., str], params: bytes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert _parsed(_DECLARING).forward_params is not None
+    assert _parsed(params).forward_params is not None
     monkeypatch.setattr(calls, "_splice", splice)
-    assert _rejected(_DECLARING) is RejectReason.TASK_REQUESTED
+    # Broken JSON out of the first pass is refused by the second pass's walk, before the postcondition reads it.
+    broken_early = splice is _broke_the_json and params is _DECLARING
+    assert _rejected(params) is (RejectReason.MALFORMED if broken_early else RejectReason.TASK_REQUESTED)
 
 
-# Other extension ids: none a lookalike of the Tasks id, and none holding a NUL (both refused on the path).
-_OTHER_IDS = st.lists(
-    st.text(max_size=12).filter(lambda text: lookalike_fold(text) != TASKS_EXTENSION and "\x00" not in text),
+# Other extension ids and other capability names: any text without a NUL (refused anywhere in `_meta`).
+_NAMES = st.text(max_size=12).filter(lambda text: "\x00" not in text)
+_OTHER_IDS = st.lists(_NAMES.filter(lambda text: text != TASKS_EXTENSION), max_size=3, unique=True)
+_OTHER_CAPABILITIES = st.lists(
+    (st.sampled_from(sorted(CLIENT_CAPABILITIES)) | _NAMES).filter(lambda name: name != "extensions"),
     max_size=3,
     unique=True,
 )
@@ -351,7 +382,8 @@ _OTHER_IDS = st.lists(
 
 @st.composite
 def declarations(draw: st.DrawFn) -> bytes:
-    """Params declaring Tasks in either form, among other ids, once or more (list form), escaped or not, placed
+    """Params whose client capabilities hold `extensions` in either form, naming Tasks or not, among other ids, once
+    or more (list form), beside capability names drawn from the allowlist and arbitrary text, escaped or not, placed
     anywhere, with odd whitespace around every item."""
     ws = draw(whitespace)
     escape = draw(st.booleans())
@@ -362,24 +394,27 @@ def declarations(draw: st.DrawFn) -> bytes:
 
     others = draw(_OTHER_IDS)
     as_list = draw(st.booleans())
-    ids = draw(st.permutations([*others, *[TASKS_EXTENSION] * (draw(st.integers(1, 3)) if as_list else 1)]))
+    declared = draw(st.integers(0, 3)) if as_list else draw(st.integers(0, 1))
+    ids = draw(st.permutations([*others, *[TASKS_EXTENSION] * declared]))
     if as_list:
         container = f"[{ws}{f'{ws},{ws}'.join(string(i) for i in ids)}{ws}]"
     else:
         members = (f"{string(i)}{ws}:{ws}{json.dumps(draw(json_values))}" for i in ids)
         container = f"{{{ws}{f'{ws},{ws}'.join(members)}{ws}}}"
+    capabilities = [f"{string('extensions')}:{ws}{container}"]
+    capabilities += (f"{string(name)}:{ws}{json.dumps(draw(json_values))}" for name in draw(_OTHER_CAPABILITIES))
     meta_members = [
         f'"progressToken":{ws}1',
-        f"{string(CLIENT_CAPABILITIES_META_KEY)}:{{{ws}{string('extensions')}:{container}}}",
+        f"{string(CLIENT_CAPABILITIES_META_KEY)}:{{{ws}{f',{ws}'.join(draw(st.permutations(capabilities)))}{ws}}}",
     ]
     meta = "{" + f",{ws}".join(draw(st.permutations(meta_members))) + "}"
     top = [f'"name":{ws}"t"', f'"arguments":{ws}{json.dumps(draw(json_objects))}', f'"_meta":{ws}{meta}']
     return ("{" + ws + f",{ws}".join(draw(st.permutations(top))) + ws + "}").encode()
 
 
-def _without_declarations(value: dict[str, object]) -> dict[str, object]:
+def _rebuilt(value: dict[str, object]) -> dict[str, object]:
     meta = dict(value["_meta"])  # type: ignore[call-overload]
-    capabilities = dict(meta[CLIENT_CAPABILITIES_META_KEY])
+    capabilities = {k: v for k, v in meta[CLIENT_CAPABILITIES_META_KEY].items() if k in CLIENT_CAPABILITIES}
     extensions = capabilities["extensions"]
     if isinstance(extensions, list):
         capabilities["extensions"] = [item for item in extensions if item != TASKS_EXTENSION]
@@ -389,16 +424,21 @@ def _without_declarations(value: dict[str, object]) -> dict[str, object]:
 
 
 @given(params=declarations())
-def test_every_cut_parses_with_the_same_identity_and_declares_nothing(params: bytes) -> None:
+def test_every_rebuild_parses_with_the_same_identity_and_needs_no_further_cut(params: bytes) -> None:
     assume(len(params) <= MAX_PARAMS_BYTES)
     parsed = _parsed(params)
+    received = json.loads(params)
+    expected = _rebuilt(received)
+    if expected == received:
+        assert parsed.forward_params is None
+        return
     assert parsed.forward_params is not None
     again = _parsed(parsed.forward_params)
     assert again.forward_params is None
     assert again.identity == parsed.identity
     forwarded = json.loads(parsed.forward_params)
     assert not declares_tasks(forwarded["_meta"])
-    assert forwarded == _without_declarations(json.loads(params))
+    assert forwarded == expected
 
 
 @pytest.mark.parametrize(

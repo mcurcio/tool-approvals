@@ -11,14 +11,12 @@ from collections.abc import Mapping
 from typing import Final
 
 import grpc.aio
-from google.protobuf import struct_pb2
 
 from tool_approvals.config.views import ExtMcpView
 from tool_approvals.contract.agentgateway import ext_mcp_pb2, ext_mcp_pb2_grpc
 from tool_approvals.gate.core.check import Checker, Pass
 from tool_approvals.gate.core.ports import GatewayContext
 from tool_approvals.gate.core.wording import agent_text
-from tool_approvals.gate.mappings.attributes import present, struct_string
 from tool_approvals.gate.mappings.errors import (
     PERMISSION_DENIED_CODE,
     RESOURCE_EXHAUSTED_CODE,
@@ -26,6 +24,7 @@ from tool_approvals.gate.mappings.errors import (
     error_code,
 )
 from tool_approvals.gate.mappings.grants import check_grants
+from tool_approvals.gate.mappings.metadata import struct_string
 from tool_approvals.kernel.calls import TOOLS_CALL
 from tool_approvals.kernel.names import Principal, ServerName
 from tool_approvals.serving.grpc_server import inbound_deadline
@@ -43,12 +42,11 @@ _CODES: Final[Mapping[int, _Code.ValueType]] = {
 class ExtMcpServicer(ext_mcp_pb2_grpc.ExtMcpServicer):
     """Behind GrpcAuth. A method other than tools/call, or service_names not exactly one: PERMISSION_DENIED
     "misconfigured". The principal is metadata_context[principal_key], a non-empty string, else refused. The checker
-    decides, given only the attributes `view.attributes` maps out of metadata_context and the RPC's deadline, and
-    told that agentgateway can replace params. A pass on the wait route (`Pass.attested`) sets `principal_header` to
-    the attested principal, replacing any copy the client sent; any other pass removes `principal_header`, so no tool
-    sees a client-sent one. A pass naming params (`Pass.params`) is `mutated` with those bytes and the same header
-    mutation. A refusal is an
-    AuthorizationError (PERMISSION_DENIED or RESOURCE_EXHAUSTED, mappings.errors) with agent_text as its reason."""
+    decides, given the principal, the server and the RPC's deadline, and told that agentgateway can replace params. A
+    pass on the wait route (`Pass.attested`) sets `principal_header` to the attested principal, replacing any copy the
+    client sent; any other pass removes `principal_header`, so no tool sees a client-sent one. A pass naming params
+    (`Pass.params`) is `mutated` with those bytes and the same header mutation. A refusal is an AuthorizationError
+    (PERMISSION_DENIED or RESOURCE_EXHAUSTED, mappings.errors) with agent_text as its reason."""
 
     def __init__(self, checker: Checker, view: ExtMcpView, principal_header: str) -> None:
         self._checker: Final = checker
@@ -66,7 +64,6 @@ class ExtMcpServicer(ext_mcp_pb2_grpc.ExtMcpServicer):
         gateway = GatewayContext(
             Principal(principal),
             ServerName(request.service_names[0]),
-            self._attributes(request.metadata_context),
             inbound_deadline(context),
             replaces_params=True,  # agentgateway forwards a `mutated` result's bytes as the params
         )
@@ -74,10 +71,6 @@ class ExtMcpServicer(ext_mcp_pb2_grpc.ExtMcpServicer):
         if isinstance(verdict, Pass):
             return _passing(_principal_mutation(self._principal_header, verdict.attested), verdict.params)
         return _refused(verdict, agent_text(verdict, self._view.exposed_wait_tool))
-
-    def _attributes(self, metadata: struct_pb2.Struct) -> Mapping[str, str]:
-        """Each attribute `view.attributes` names, read at its key path; a missing or non-string one is left out."""
-        return present({name: struct_string(metadata, path) for name, path in self._view.attributes.items()})
 
     async def CheckResponse(
         self,

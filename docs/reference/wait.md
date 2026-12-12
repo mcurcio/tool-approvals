@@ -94,10 +94,12 @@ open a Wait Task but not read it ([agentgateway](agentgateway.md)).
 **The gated call itself is never a task.** A gateway's hook judges one request; a task's follow-up requests
 (`tasks/*`) would not pass through it. So the gate holds the Tasks rule, the same behind every gateway, for every
 `tools/call` but the wait tool's on the wait route: a call that asks to run as a task (a `task` member) is rejected
-(`task-requested`); a call that only declares Tasks reaches its server with the declaration cut out, so the server
-can only answer it plainly (SEP-2663), and is decided exactly as if it had not declared. A gateway that cannot
-forward params other than the ones it received cannot cut, so there a declaring call is rejected
-(`task-requested`) before policy: a client that declares Tasks on every call by itself reaches only the wait tool
+(`task-requested`); a call's client capabilities reach its server rebuilt from the five the protocol defines
+(`elicitation`, `experimental`, `extensions`, `roots`, `sampling`), with `io.modelcontextprotocol/tasks` cut out of
+`extensions`, so the server sees no declaration and can only answer plainly (SEP-2663); the call is decided on its
+identity, which the cut never touches. Keys are compared exactly, never folded. A gateway that cannot forward params
+other than the ones it received cannot cut, so there a call that needs a cut is rejected (`task-requested`) before
+policy: a client that declares Tasks on every call by itself reaches only the wait tool
 behind such a gateway ([which gateways can cut](../design/core-tasks-exemptions.md#capability-not-a-rule)). With no
 task behind any call the gate let through, the gate passes `tasks/*` itself unchecked, behind every gateway (as it
 passes every method but `tools/call`). The rule covers per-request declarations: a session-level capability sent

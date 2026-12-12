@@ -14,27 +14,18 @@ agentgateway sends its hook `tools/call` alone and forwards every other method i
 principal header on each; the Envoy adapter hands each body to `classify_message`; a Check API caller asks about the
 `tools/call` it would forward, forwards the rest itself, and sets the principal header on all of the wait route's.
 
-A method that is not `tools/call` but reads as it (`lookalike_tools_call`, the lookalike fold: another case under
-the key fold, whitespace, a fullwidth or other confusable slash) is refused, not passed: a server or gateway that
-normalises method names could run it as a call the gate never checked. This holds only where the gate sees the
-method: agentgateway forwards whatever it does not itself classify as `tools/call` without asking the gate, so
-behind it the gate cannot refuse a lookalike.
+Method names are an open, exact namespace. Only `tools/call` exactly is checked; every other method passes on
+unchecked, `TOOLS/CALL` and `tools / call` included: signals carry precise keys, and a reader that folds method
+names breaks JSON-RPC's own rule (agentgateway never shows the gate another method anyway).
 """
 
 from dataclasses import dataclass
 from typing import Final
 
 from tool_approvals.kernel.calls import TOOLS_CALL, CallRejected, RejectReason, RpcResponse, read_rpc_message
-from tool_approvals.kernel.folding import lookalike_fold
 from tool_approvals.kernel.requests import Rejected
 
 NOTIFICATIONS_PREFIX: Final = "notifications/"  # the MCP notifications, which carry no id
-
-
-def lookalike_tools_call(method: str) -> bool:
-    """Whether `method` is not `tools/call` but reads as it under the lookalike fold (`kernel.folding.lookalike_fold`:
-    the key fold, whitespace removed, confusable slashes read as `/`)."""
-    return method != TOOLS_CALL and lookalike_fold(method) == TOOLS_CALL
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,10 +57,9 @@ def classify_message(body: bytes) -> MessageVerdict:
     """What the gate does with one JSON-RPC message body. A body that is not one JSON-RPC request or response (a
     batch, duplicate keys, trailing data, no method and no result or error: `read_rpc_message`) is Refuse(MALFORMED)
     with no id, not as a notification; a notifications/* method carrying an id (an MCP notification has none, and
-    MCP names no request so) is Refuse(MALFORMED) answering that id. A tools/call is ToCheck, with or without an
-    id; a method that only reads as tools/call (`lookalike_tools_call`) is Refuse(MALFORMED) answering its id, or
-    marked a notification when it has none. Anything else passes on: a client's response, a notification, and a
-    request of any other method."""
+    MCP names no request so) is Refuse(MALFORMED) answering that id. A method that is exactly tools/call is
+    ToCheck, with or without an id. Anything else passes on: a client's response, a notification, and a request of
+    any other method, however closely its name resembles tools/call."""
     rpc = read_rpc_message(body)
     if isinstance(rpc, CallRejected):
         return Refuse(Rejected(rpc.reason), b"", notification=False)  # no message read: not a notification
@@ -78,6 +68,6 @@ def classify_message(body: bytes) -> MessageVerdict:
     if rpc.method == TOOLS_CALL:
         params = b"" if rpc.params is None else body[rpc.params.start : rpc.params.end]
         return ToCheck(params, rpc.id_json)
-    if lookalike_tools_call(rpc.method) or (rpc.method.startswith(NOTIFICATIONS_PREFIX) and rpc.id_json):
-        return Refuse(Rejected(RejectReason.MALFORMED), rpc.id_json, notification=not rpc.id_json)
+    if rpc.method.startswith(NOTIFICATIONS_PREFIX) and rpc.id_json:
+        return Refuse(Rejected(RejectReason.MALFORMED), rpc.id_json, notification=False)
     return PassOn()

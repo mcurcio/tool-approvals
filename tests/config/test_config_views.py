@@ -10,7 +10,6 @@ from ruamel.yaml import YAML
 from tool_approvals.config.file import load
 from tool_approvals.config.views import (
     ExemptionView,
-    ExtAuthzAttributeView,
     ListenerView,
     NameMatcher,
     RuleView,
@@ -57,7 +56,7 @@ def _glob(pattern: str) -> NameMatcher:
     return NameMatcher(pattern, None, None)
 
 
-# The configuration reference's exempting rule: deploy on builds, by any principal, unasked in two forms.
+# The configuration reference's exempting rule: deploy on builds, unasked in two forms.
 _EXEMPTING_RULE: Any = {
     "server": {"regex": "builds|builds-eu"},
     "tool": ["deploy"],
@@ -79,7 +78,6 @@ def test_an_exempting_rule_reaches_the_gate_as_matchers_and_whitelists(tmp_path:
     document = _example()
     document["gate"]["policy"]["rules"] = [_EXEMPTING_RULE]
     (rule,) = gate_view(load(_write(tmp_path, document)), {"GATE_APPROVALS_BEARER": "b"}).policy.rules
-    assert rule.principal == _glob("*")  # an exempting rule names no principal: it applies to every agent
     assert rule.server.regex is not None
     assert rule.server.regex.source == "builds|builds-eu"
     assert [rule.server.matches(name) for name in ("builds", "builds-eu", "builds-e", "xbuilds")] == [
@@ -132,15 +130,10 @@ def test_the_gate_view_mirrors_its_sections() -> None:
     assert view.ext_authz is not None
     assert view.ext_authz.principal_path == ("envoy.filters.http.jwt_authn", "payload", "sub")
     assert view.ext_authz.server_key == "server"
-    assert view.ext_mcp.attributes == {"tenant": ("jwt", "tenant")}
-    assert view.ext_authz.attributes == {
-        "tenant": ExtAuthzAttributeView(("envoy.filters.http.jwt_authn", "payload", "tenant"), None),
-        "zone": ExtAuthzAttributeView(None, "zone"),
-    }
     assert view.policy.rules == (
-        RuleView(_glob("*"), _glob("files"), _glob("delete_*"), RequirementName("reviewed"), {}, ()),
-        RuleView(_glob("*"), _glob("billing"), _glob("*"), RequirementName("reviewed"), {"tenant": "blue"}, ()),
-        RuleView(_glob("ci-*"), _glob("*"), _glob("*"), None, {}, ()),
+        RuleView(_glob("files"), _glob("delete_*"), RequirementName("reviewed"), ()),
+        RuleView(_glob("billing"), _glob("*"), RequirementName("reviewed"), ()),
+        RuleView(_glob("*"), _glob("read_*"), None, ()),
     )
     assert view.policy.default is None
     assert view.requirements == {RequirementName("reviewed")}
@@ -265,7 +258,6 @@ def test_defaults_fill_what_the_file_leaves_out(tmp_path: Path) -> None:
     del document["gate"]["check_budget"]
     del document["gate"]["ext_mcp"]["hook_timeout"]
     del document["gate"]["ext_authz"]["server_key"]
-    del document["gate"]["ext_mcp"]["attributes"]
     document["gate"]["policy"]["rules"] = [{"require": "reviewed"}]
     view = gate_view(load(_write(tmp_path, document)), {"GATE_APPROVALS_BEARER": "b"})
     assert view.check_budget == timedelta(seconds=5)
@@ -273,8 +265,7 @@ def test_defaults_fill_what_the_file_leaves_out(tmp_path: Path) -> None:
     assert view.ext_mcp.hook_timeout == timedelta(seconds=10)
     assert view.ext_authz is not None
     assert view.ext_authz.server_key == "server"
-    assert view.policy.rules == (RuleView(_glob("*"), _glob("*"), _glob("*"), RequirementName("reviewed"), {}, ()),)
-    assert view.ext_mcp.attributes == {}
+    assert view.policy.rules == (RuleView(_glob("*"), _glob("*"), RequirementName("reviewed"), ()),)
 
 
 CERT_SHA256 = "5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"

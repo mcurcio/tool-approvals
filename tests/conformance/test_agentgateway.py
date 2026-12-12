@@ -35,7 +35,6 @@ async def test_agentgateway(tmp_path: Path) -> None:
         await cases.case_5_principal_header_reaches_no_tool_and_wait_sees_the_attested(st, gateway, used)
         await cases.case_6_a_tasks_declaration_is_cut_or_refused(st, gateway)
         await cases.case_7_the_hook_runs_over_tls_with_the_bearer(st, gateway)
-        await cases.case_12_gateway_attributes_reach_policy(st, gateway)
         await cases.case_13_agent_credentials_never_reach_the_gate(st, gateway)
         await cases.case_15_a_wait_task_is_read_only_by_the_agent_that_opened_it(st, gateway)
         await cases.case_10_no_principal_is_refused(st, gateway)

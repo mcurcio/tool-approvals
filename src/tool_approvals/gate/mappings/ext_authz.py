@@ -6,7 +6,6 @@ never the body, so this mapping cannot replace params: what that means for a cal
 docs/design/core-tasks-exemptions.md §Capability, not a rule."""
 
 import json
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -16,14 +15,14 @@ from envoy.config.core.v3 import base_pb2
 from envoy.service.auth.v3 import external_auth_pb2, external_auth_pb2_grpc
 from google.protobuf import wrappers_pb2
 
-from tool_approvals.config.views import ExtAuthzAttributeView, ExtAuthzView
+from tool_approvals.config.views import ExtAuthzView
 from tool_approvals.gate.core.check import Checker, Pass, Pending, Unavailable
 from tool_approvals.gate.core.messages import PassOn, Refuse, ToCheck, classify_message
 from tool_approvals.gate.core.ports import GatewayContext
 from tool_approvals.gate.core.wording import agent_text
-from tool_approvals.gate.mappings.attributes import present, struct_string
 from tool_approvals.gate.mappings.errors import Refusal, error_code, verdict_name
 from tool_approvals.gate.mappings.grants import check_grants
+from tool_approvals.gate.mappings.metadata import struct_string
 from tool_approvals.kernel.calls import RejectReason
 from tool_approvals.kernel.names import Principal, ServerName
 from tool_approvals.kernel.requests import Rejected
@@ -82,20 +81,18 @@ def classify(facts: HttpFacts) -> Classification:
 
 # xds-protos ships no type stubs (its modules are Any to mypy), so the base class is untyped.
 class ExtAuthzServicer(external_auth_pb2_grpc.AuthorizationServicer):  # type: ignore[misc]
-    """Behind GrpcAuth. Translates Envoy's AttributeContext into HttpFacts and `classify`'s answer into a
-    CheckResponse. The principal at `principal_path` in the dynamic metadata must be a non-empty string, else
-    denied (unavailable). A ToCheck goes to the checker with only the attributes `view.attributes` maps (each from
-    the dynamic metadata or a context_extensions key) and the RPC's deadline, told that Envoy cannot replace params;
-    a PassOn takes the checker's `unchecked` pass. A pass naming params to forward (`Pass.params`), which the core
-    never sends here, is denied as unavailable: forwarding the received body instead would fail open. An OK on the
-    wait route (`Pass.attested`, on every message there: tools/call, tasks/get and the rest) sets `principal_header`
-    to the attested principal, overwriting any copy the client sent; any other OK removes `principal_header`
-    (headers_to_remove), so no tool sees one a client sent. A denial is
-    HTTP 200 application/json {"jsonrpc": "2.0", "id": <id bytes>, "error": {"code", "message": agent_text,
-    "data": {"verdict", "ticket"?}}}, code from mappings.errors; a refused notification (a message with a method
-    and no id, whatever refused it: a checked tools/call or the core's message rule) is HTTP 400 with the same
-    error and no "id" member, as MCP's Streamable HTTP asks. A body from which no message could be read keeps
-    HTTP 200 with "id": null."""
+    """Behind GrpcAuth. Translates Envoy's AttributeContext into HttpFacts and `classify`'s answer into a CheckResponse.
+    The principal at `principal_path` in the dynamic metadata must be a non-empty string, else denied (unavailable). A
+    ToCheck goes to the checker with the principal, the server and the RPC's deadline, told that Envoy cannot replace
+    params; a PassOn takes the checker's `unchecked` pass. A pass naming params to forward (`Pass.params`), which the
+    core never sends here, is denied as unavailable: forwarding the received body instead would fail open. An OK on the
+    wait route (`Pass.attested`, on every message there: tools/call, tasks/get and the rest) sets `principal_header` to
+    the attested principal, overwriting any copy the client sent; any other OK removes `principal_header`
+    (headers_to_remove), so no tool sees one a client sent. A denial is HTTP 200 application/json {"jsonrpc": "2.0",
+    "id": <id bytes>, "error": {"code", "message": agent_text, "data": {"verdict", "ticket"?}}}, code from
+    mappings.errors; a refused notification (a message with a method and no id, whatever refused it: a checked
+    tools/call or the core's message rule) is HTTP 400 with the same error and no "id" member, as MCP's Streamable HTTP
+    asks. A body from which no message could be read keeps HTTP 200 with "id": null."""
 
     def __init__(self, checker: Checker, view: ExtAuthzView, principal_header: str) -> None:
         self._checker: Final = checker
@@ -124,7 +121,6 @@ class ExtAuthzServicer(external_auth_pb2_grpc.AuthorizationServicer):  # type: i
                 gateway = GatewayContext(
                     Principal(principal),
                     ServerName(server),
-                    self._attributes(attributes),
                     inbound_deadline(context),
                     replaces_params=False,  # ext_authz changes headers, never the body
                 )
@@ -139,21 +135,10 @@ class ExtAuthzServicer(external_auth_pb2_grpc.AuthorizationServicer):  # type: i
         text = agent_text(verdict, self._view.exposed_wait_tool)
         return deny_response(verdict, text, id_json, notification=notification)
 
-    def _attributes(self, attributes: Any) -> Mapping[str, str]:
-        """Each attribute `view.attributes` names, from its one source; a missing or non-string one is left out."""
-        return present({name: _attribute(attributes, source) for name, source in self._view.attributes.items()})
-
 
 def add_servicer(servicer: ExtAuthzServicer, server: grpc.aio.Server) -> None:
     """Serve `servicer` as Envoy's Authorization service on `server`."""
     external_auth_pb2_grpc.add_AuthorizationServicer_to_server(servicer, server)
-
-
-def _attribute(attributes: Any, source: ExtAuthzAttributeView) -> str | None:
-    if source.metadata is not None:
-        return _metadata_string(attributes.metadata_context, source.metadata)
-    value: str | None = attributes.context_extensions.get(source.context_extension)
-    return value
 
 
 def deny_body(refusal: Refusal, text: str, id_json: bytes | None) -> str:

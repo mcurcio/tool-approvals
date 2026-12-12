@@ -91,10 +91,11 @@ class CheckCore:
     async def check(self, context: GatewayContext, params: bytes) -> CheckVerdict:
         """The wait route first, the one rule every adapter applies: a call the gateway routed to `wait_server`,
         with a principal, is Pass(attested=principal) at once: no parse, no policy, no Approvals (the wait server
-        reads its own calls). Any other call: parse_call refusing → Rejected. A call declaring Tasks (its
-        `forward_params` set) through a gateway that cannot replace params (`replaces_params` false) → Rejected
-        (TASK_REQUESTED), before policy; through one that can, it is decided as if the declaration were absent:
-        Approvals gets the cut params, and every Pass names them (`Pass.params`). Then policy NoApproval → Pass;
+        reads its own calls). Any other call: parse_call refusing → Rejected. A call whose client capabilities need a
+        cut (its `forward_params` set: the Tasks extension, or a capability outside CLIENT_CAPABILITIES) through a
+        gateway that cannot replace params (`replaces_params` false) → Rejected (TASK_REQUESTED), before policy;
+        through one that can, it is decided on its identity, which the cut never touches: Approvals gets the cut
+        params, and every Pass names them (`Pass.params`). Then policy NoApproval → Pass;
         policy naming a requirement outside `known`, or raising → Unavailable; else claim (Claimed → Pass), then
         request (Ticketed → Pending, carrying the policy's `Require.exemptions`). Approvals answering
         UnknownRequirement (configuration drift), RequestsUnavailable, or the limit passing → Unavailable. The
@@ -139,9 +140,7 @@ class CheckCore:
 
     async def _decide(self, context: GatewayContext, parsed: ParsedCall, received: bytes) -> CheckVerdict:
         forwarded = parsed.forward_params  # None: the received params go on as they are
-        verdict = await self._policy.decide(
-            PolicyInput(context.principal, context.server, parsed.identity.tool, parsed.arguments, context.attributes)
-        )
+        verdict = await self._policy.decide(PolicyInput(context.server, parsed.identity.tool, parsed.arguments))
         match verdict:
             case NoApproval():
                 return Pass(params=forwarded)
