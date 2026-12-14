@@ -94,10 +94,10 @@ async def test_json_carries_params_as_base64_bytes(gate: Gate) -> None:
     assert runs(from_json(reply.text))
 
 
-# GATED needs a person's yes on any other route, and a `task` member is rejected there: the wait server's route is
+# GATED needs a person's yes on any other route, and malformed params are rejected there: the wait server's route is
 # `pass` without policy, the same answer every adapter gives (CheckCore.check). The gate fixture asserts that
 # Approvals was never asked.
-@pytest.mark.parametrize("params", [GATED, b'{"name":"approval_wait","arguments":{},"task":{}}'])
+@pytest.mark.parametrize("params", [GATED, b'{"name":"approval_wait","arguments":1}'])
 async def test_the_wait_route_passes_without_policy_on_both_bindings(gate: Gate, params: bytes) -> None:
     request = check_request(params)
     request.server = ROUTE.server
@@ -108,8 +108,8 @@ async def test_the_wait_route_passes_without_policy_on_both_bindings(gate: Gate,
 
 
 async def test_another_route_still_asks_policy(gate: Gate) -> None:
-    # The same params on a tool route: rejected (the `task` member), so the wait rule is keyed on the route alone.
-    request = check_request(b'{"name":"approval_wait","arguments":{},"task":{}}')
+    # The same params on a tool route: rejected (malformed), so the wait rule is keyed on the route alone.
+    request = check_request(b'{"name":"approval_wait","arguments":1}')
     assert (await check_grpc(gate, request)).WhichOneof("verdict") == "rejected"
 
 

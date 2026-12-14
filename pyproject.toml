@@ -12,6 +12,7 @@ dependencies = [
     "alembic>=1.17",
     "authlib>=1.6",
     "cryptography>=46",
+    "google-re2>=1.1",
     "grpcio>=1.85.1",
     "grpcio-health-checking>=1.85.1",
     "http-ece>=1.2",
@@ -97,6 +98,11 @@ warn_unreachable = true
 module = ["envoy.*", "xds.*", "udpa.*", "validate.*", "grpc_tools.*"]
 ignore_missing_imports = true
 
+# RE2's binding (google-re2, imported only by config.patterns) ships no type information.
+[[tool.mypy.overrides]]
+module = ["re2"]
+ignore_missing_imports = true
+
 # Web Push's message encryption (RFC 8291) and VAPID (RFC 8292) libraries ship no type information.
 [[tool.mypy.overrides]]
 module = ["http_ece", "http_ece.*", "py_vapid", "py_vapid.*"]
@@ -158,6 +164,7 @@ forbidden_modules = [
     "cryptography",
     "http_ece",
     "py_vapid",
+    "re2",
     "anyio",
     "asyncio",
     "ftplib",
@@ -279,6 +286,7 @@ forbidden_modules = [
     "cryptography",
     "http_ece",
     "py_vapid",
+    "re2",
     "anyio",
     "asyncio",
     "ftplib",
@@ -356,7 +364,7 @@ forbidden_modules = [
 id = "C10-independent"
 name = "the gateway adapters import none of each other"
 type = "independence"
-# Each adapter shares only the neutral helpers beside it (attributes, errors, grants).
+# Each adapter shares only the neutral helpers beside it (metadata, errors, grants).
 modules = [
     "tool_approvals.gate.mappings.check_api",
     "tool_approvals.gate.mappings.ext_mcp",
@@ -370,7 +378,7 @@ type = "forbidden"
 source_modules = [
     "tool_approvals.gate.mappings.check_api",
     "tool_approvals.gate.mappings.ext_mcp",
-    "tool_approvals.gate.mappings.attributes",
+    "tool_approvals.gate.mappings.metadata",
     "tool_approvals.gate.mappings.errors",
     "tool_approvals.gate.mappings.grants",
 ]
@@ -383,7 +391,7 @@ type = "forbidden"
 source_modules = [
     "tool_approvals.gate.mappings.check_api",
     "tool_approvals.gate.mappings.ext_authz",
-    "tool_approvals.gate.mappings.attributes",
+    "tool_approvals.gate.mappings.metadata",
     "tool_approvals.gate.mappings.errors",
     "tool_approvals.gate.mappings.grants",
 ]

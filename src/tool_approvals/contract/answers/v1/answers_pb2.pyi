@@ -124,6 +124,7 @@ class ApprovalDetail(_message.Message):
     STATE_FIELD_NUMBER: _builtins.int
     ANSWER_DEADLINE_FIELD_NUMBER: _builtins.int
     DIGEST_FIELD_NUMBER: _builtins.int
+    OTHER_PARAMS_FIELD_NUMBER: _builtins.int
     ticket: _builtins.str
     principal: _builtins.str
     server: _builtins.str
@@ -135,8 +136,12 @@ class ApprovalDetail(_message.Message):
     work_ref: _builtins.str
     state: Global___State.ValueType
     digest: _builtins.bytes
-    """SHA-256 of what is shown (principal, server, tool, argument bytes, words, requirement name); a binding surface
-    sends it back as AnswerRequest.shown_digest.
+    """SHA-256 of what is shown (principal, server, tool, argument bytes, other params, words, requirement name); a
+    binding surface sends it back as AnswerRequest.shown_digest.
+    """
+    other_params: _builtins.bytes
+    """The call's other top-level params fields, as one JSON object of their exact bytes; empty when it has none. The
+    approval covers them: show them as text beside the arguments.
     """
     @_builtins.property
     def requirement(self) -> Global___Requirement:
@@ -158,10 +163,11 @@ class ApprovalDetail(_message.Message):
         state: Global___State.ValueType = ...,
         answer_deadline: _timestamp_pb2.Timestamp | None = ...,
         digest: _builtins.bytes = ...,
+        other_params: _builtins.bytes = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _typing.Literal["_reason", b"_reason", "_work_ref", b"_work_ref", "answer_deadline", b"answer_deadline", "reason", b"reason", "requirement", b"requirement", "work_ref", b"work_ref"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["_reason", b"_reason", "_work_ref", b"_work_ref", "answer_deadline", b"answer_deadline", "arguments", b"arguments", "digest", b"digest", "principal", b"principal", "reason", b"reason", "requirement", b"requirement", "server", b"server", "state", b"state", "ticket", b"ticket", "tool", b"tool", "work_ref", b"work_ref"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_reason", b"_reason", "_work_ref", b"_work_ref", "answer_deadline", b"answer_deadline", "arguments", b"arguments", "digest", b"digest", "other_params", b"other_params", "principal", b"principal", "reason", b"reason", "requirement", b"requirement", "server", b"server", "state", b"state", "ticket", b"ticket", "tool", b"tool", "work_ref", b"work_ref"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     _WhichOneofReturnType__reason: _TypeAlias = _typing.Literal["reason"]  # noqa: Y015
     _WhichOneofArgType__reason: _TypeAlias = _typing.Literal["_reason", b"_reason"]  # noqa: Y015

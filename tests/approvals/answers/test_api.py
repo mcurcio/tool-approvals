@@ -93,6 +93,17 @@ async def test_a_surface_reviews_the_exact_call_then_answers_with_its_digest(ans
     assert after.state == answers_pb2.STATE_APPROVED
 
 
+async def test_the_review_shows_the_calls_other_params_and_its_digest_covers_them(answers: Answers) -> None:
+    call = replace(CALL_REF, params=CALL_REF.params[:-1] + b',"requestState":"s", "task" : {"ttl": 1}}')
+    result = await answers.world.requests.request(call, REQUIREMENT.name, HOOK)
+    assert isinstance(result, Ticketed), result
+    detail = (await _review(answers, AS_TICKETING, result.ticket)).detail
+    assert detail.arguments == CALL.arguments_json
+    assert detail.other_params == b'{"requestState":"s","task" : {"ttl": 1}}'
+    shown = replace(CALL, other_params_json=detail.other_params)
+    assert detail.digest == shown_digest(shown, None, REQUIREMENT.name) != DIGEST
+
+
 async def test_the_review_shows_the_agents_words(answers: Answers) -> None:
     ticket = await answers.requested()
     words = AgentWords("tidy the reports", "TICKET-9")

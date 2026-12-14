@@ -27,6 +27,7 @@ class Received:
     tool: str  # "" when the kernel would not parse the params (then arguments_json holds the params whole)
     arguments_json: bytes  # the exact bytes of `arguments` as received
     headers: Mapping[str, str]  # lower-case names; repeated headers joined with ", "
+    params: bytes  # the whole params as received
 
 
 class EchoTool:
@@ -48,6 +49,7 @@ class EchoTool:
                     tool=entry["tool"],
                     arguments_json=base64.b64decode(entry["arguments_json"]),
                     headers=entry["headers"],
+                    params=base64.b64decode(entry["params"]),
                 )
             )
         return calls
@@ -77,6 +79,7 @@ def _serve(port: int, records: Path) -> None:
             "tool": tool,
             "arguments_json": base64.b64encode(arguments_json).decode(),
             "headers": dict(headers),
+            "params": base64.b64encode(params).decode(),
         }
         with record_file.open("a") as out:
             out.write(json.dumps(entry) + "\n")

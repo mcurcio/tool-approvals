@@ -48,7 +48,7 @@ from tool_approvals.wait.core.wording import NO_PRINCIPAL, NO_PRINCIPAL_TASK
 TICKET = "dGlja2V0LTAxMjM0NTY3ODk"
 AGENT_1: Final = Principal("agent-1")  # the principal the test client's gateway attests
 APPROVED_WORDS = (
-    "A person approved the call. Make the original call again, exactly as before, with the same arguments: it runs "
+    "A person approved the call. Make the original call again, exactly as before, with the same parameters: it runs "
     "once."
 )
 # A stream that sends the first report, then holds each further one back this long, so a reader that takes only

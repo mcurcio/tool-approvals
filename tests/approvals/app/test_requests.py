@@ -28,8 +28,8 @@ from tool_approvals.approvals.app.requests import RequestService
 from tool_approvals.approvals.domain import issuer
 from tool_approvals.approvals.domain.answer import Answer, Verdict
 from tool_approvals.approvals.domain.approval import EventKind, State
-from tool_approvals.kernel.calls import RejectReason
-from tool_approvals.kernel.names import AssuranceName, RequirementName, Ticket
+from tool_approvals.kernel.calls import TASKS_EXTENSION, RejectReason
+from tool_approvals.kernel.names import AssuranceName, Digest, RequirementName, Ticket
 from tool_approvals.kernel.requests import (
     CallRef,
     Claimed,
@@ -43,6 +43,7 @@ from tool_approvals.kernel.requests import (
 from tool_approvals.kernel.requirements import Requirement
 
 T1 = Ticket("ticket-1")
+TASKS_ID = TASKS_EXTENSION.encode()
 
 
 async def approve(world: World, verdict: Verdict = Verdict.APPROVE, assurance: AssuranceName = PASSKEY) -> None:
@@ -71,9 +72,78 @@ async def test_a_request_names_a_known_requirement_and_a_call_it_can_parse() -> 
     assert await world.requests.request(CallRef(AGENT, SERVER, b"[]"), HUMAN.name, HOOK) == Rejected(
         RejectReason.MALFORMED
     )
-    task = CallRef(AGENT, SERVER, b'{"name":"delete","task":{}}')
-    assert await world.requests.request(task, HUMAN.name, HOOK) == Rejected(RejectReason.TASK_REQUESTED)
     assert world.store.commits == 0
+
+
+def _task_call(ttl: bytes = b'{"ttl":1}', *, before: bytes = b"", after: bytes = b"") -> CallRef:
+    """CALL_REF's call with a `task` beside its name and arguments, between `before` and `after`."""
+    members = before + b'"name":"delete","arguments":{"path":"/srv/a"}' + (b',"task":' + ttl if ttl else b"") + after
+    return CallRef(AGENT, SERVER, b"{" + members + b"}")
+
+
+async def test_a_request_keeps_the_calls_other_params_and_the_approver_is_shown_them() -> None:
+    """A task, a Tasks declaration and any other params field are the call's own: never refused, and all but `_meta`
+    part of the approval."""
+    world = World()
+    declaring = b',"_meta":{"io.modelcontextprotocol/clientCapabilities":{"extensions":{"%s":{}}}}' % TASKS_ID
+    assert await world.requests.request(_task_call(after=declaring), HUMAN.name, HOOK) == Ticketed(T1)
+    detail = await world.answers.review(facts().approver_groups, T1)
+    assert isinstance(detail, ApprovalDetail)
+    assert detail.call.other_params_json == b'{"task":{"ttl":1}}'
+    assert detail.call.arguments_json == b'{"path":"/srv/a"}'
+
+
+@pytest.mark.parametrize(
+    "other",
+    [_task_call(b'{"ttl":2}'), _task_call(b""), _task_call(b'{"ttl": 1}')],
+    ids=["another ttl", "no task", "other whitespace"],
+)
+async def test_a_yes_does_not_cover_the_call_with_other_params_changed(other: CallRef) -> None:
+    world = World()
+    await world.requests.request(_task_call(), HUMAN.name, HOOK)
+    await approve(world)
+    assert await world.requests.claim(other, HUMAN.name, HOOK) == NotApproved()
+    assert await world.requests.request(other, HUMAN.name, HOOK) == Ticketed(Ticket("ticket-2"))
+    assert await world.requests.claim(_task_call(), HUMAN.name, HOOK) == Claimed()  # the approved call still may run
+
+
+@pytest.mark.parametrize(
+    "same",
+    [
+        _task_call(),
+        _task_call(after=b',"_meta":{"progressToken":7}'),
+        CallRef(AGENT, SERVER, b'{"task":{"ttl":1},"arguments":{"path":"/srv/a"}, "name" : "delete"}'),
+    ],
+    ids=["exactly", "another _meta", "name and arguments moved"],
+)
+async def test_a_yes_covers_the_same_call_however_the_rest_is_sent(same: CallRef) -> None:
+    world = World()
+    await world.requests.request(_task_call(after=b',"_meta":{"progressToken":1}'), HUMAN.name, HOOK)
+    await approve(world)
+    assert await world.requests.claim(same, HUMAN.name, HOOK) == Claimed()
+
+
+async def test_two_other_params_in_the_other_order_are_another_call() -> None:
+    world = World()
+    one, two = (_task_call(b"", after=after) for after in (b',"x":1,"y":2', b',"y":2,"x":1'))
+    await world.requests.request(one, HUMAN.name, HOOK)
+    await approve(world)
+    assert await world.requests.claim(two, HUMAN.name, HOOK) == NotApproved()
+    assert await world.requests.request(two, HUMAN.name, HOOK) == Ticketed(Ticket("ticket-2"))
+
+
+async def test_a_yes_given_to_another_digest_is_not_spent() -> None:
+    """A replica from before the call's other params were hashed showed the call without them: its yes is for what it
+    showed, so the claim ends the Approval."""
+    world = World()
+    await world.requests.request(_task_call(), HUMAN.name, HOOK)
+    await approve(world)
+    stored = world.store._approvals[T1]
+    assert stored.answer is not None
+    fields = {field.name: getattr(stored.answer, field.name) for field in dataclasses.fields(Answer)}
+    stored.answer = issuer.rebuild(**fields | {"digest": Digest(b"\x00" * 32)})
+    assert await world.requests.claim(_task_call(), HUMAN.name, HOOK) == NotApproved()
+    expired_by_the_requirement(world)
 
 
 async def test_past_the_principals_cap_the_queue_is_full() -> None:

@@ -53,7 +53,7 @@ async def test_proto_json_route_round_trips_proto3_json(tls: TlsFiles) -> None:
         params = '{"name":"t"}'
         echoed = await client.post(
             "/v1/check",
-            json={"principal": "agent", "server": "files", "params": "eyJuYW1lIjoidCJ9", "gatewayAttributes": {}},
+            json={"principal": "agent", "server": "files", "params": "eyJuYW1lIjoidCJ9", "replacesParams": False},
         )
         refused = await client.post("/v1/check", content=b'{"principal": "nobody"}')
     assert echoed.status_code == 200
@@ -63,7 +63,17 @@ async def test_proto_json_route_round_trips_proto3_json(tls: TlsFiles) -> None:
 
 
 @pytest.mark.parametrize(
-    "body", [b'{"principal": "a", "surprise": 1}', b"not json", b"[]", b'{"principal": 7}', b"\xff\xfe"]
+    "body",
+    [
+        b'{"principal": "a", "surprise": 1}',
+        # Field 4 is removed from v1 (number and name reserved): a caller still sending it is refused.
+        b'{"principal": "a", "gatewayAttributes": {}}',
+        b'{"principal": "a", "gateway_attributes": {"tenant": "blue"}}',
+        b"not json",
+        b"[]",
+        b'{"principal": 7}',
+        b"\xff\xfe",
+    ],
 )
 async def test_proto_json_route_refuses_what_is_not_the_message(tls: TlsFiles, body: bytes) -> None:
     app = Starlette(routes=[proto_json_route("/v1/check", check_pb2.CheckRequest, _refuse_or_echo)])

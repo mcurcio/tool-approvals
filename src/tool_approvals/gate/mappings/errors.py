@@ -4,19 +4,20 @@ name, the Check API's own verdict field name."""
 
 from typing import Final, assert_never
 
-from tool_approvals.gate.core.check import Pending, Unavailable
+from tool_approvals.gate.core.check import CapabilitiesRefused, Pending, Unavailable
 from tool_approvals.kernel.requests import QueueFull, Refused, Rejected
 
-PERMISSION_DENIED_CODE: Final = -32001  # Pending, Refused, Rejected
+PERMISSION_DENIED_CODE: Final = -32001  # Pending, Refused, Rejected, CapabilitiesRefused
 RESOURCE_EXHAUSTED_CODE: Final = -32003  # QueueFull, Unavailable
 
-type Refusal = Pending | Refused | Rejected | QueueFull | Unavailable  # every CheckVerdict but Pass
+# Every CheckVerdict but Pass.
+type Refusal = Pending | Refused | Rejected | CapabilitiesRefused | QueueFull | Unavailable
 
 
 def error_code(refusal: Refusal) -> int:
     """PERMISSION_DENIED_CODE for an answer about this call, RESOURCE_EXHAUSTED_CODE for a limit or a fault."""
     match refusal:
-        case Pending() | Refused() | Rejected():
+        case Pending() | Refused() | Rejected() | CapabilitiesRefused():
             return PERMISSION_DENIED_CODE
         case QueueFull() | Unavailable():
             return RESOURCE_EXHAUSTED_CODE
@@ -31,7 +32,7 @@ def verdict_name(refusal: Refusal) -> str:
             return "pending"
         case Refused():
             return "refused"
-        case Rejected():
+        case Rejected() | CapabilitiesRefused():
             return "rejected"
         case QueueFull():
             return "queue_full"

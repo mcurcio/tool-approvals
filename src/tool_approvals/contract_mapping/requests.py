@@ -45,7 +45,6 @@ AWAIT_OUTCOME_PATH: Final = f"/{_SERVICE}/AwaitOutcome"
 
 _REJECT_REASONS: Final[Mapping[RejectReason, calls_pb2.Rejected.Reason.ValueType]] = {
     RejectReason.MALFORMED: calls_pb2.Rejected.REASON_MALFORMED,
-    RejectReason.TASK_REQUESTED: calls_pb2.Rejected.REASON_TASK_REQUESTED,
     RejectReason.TOO_LARGE: calls_pb2.Rejected.REASON_TOO_LARGE,
 }
 _TICKET_ERRORS: Final[Mapping[TicketError, requests_pb2.TicketError.ValueType]] = {

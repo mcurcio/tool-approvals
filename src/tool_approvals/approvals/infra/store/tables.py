@@ -158,6 +158,8 @@ approvals: Final = Table(
     Column("answer_sign_in_moment", TZ),
     Column("answered_at", TZ),  # migration 0002; NULL on a yes stored before it
     Column("version", Integer, nullable=False),
+    # Migration 0004: the call's other params as one JSON object; empty when it has none.
+    Column("other_params_json", LargeBinary, nullable=False, server_default=""),
     *audit_columns(),
     UniqueConstraint("ticket", "principal", name="approvals_ticket_principal_key"),
     info={AUDITED: True},

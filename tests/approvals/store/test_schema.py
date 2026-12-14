@@ -1,6 +1,6 @@
-"""The migrations on Postgres 18: they create exactly the mapped schema, 0002 and 0003 go down and up again, and the
-rules refuse an approved row without an answer, a partial answer, another principal's wait, a push subscription of
-the wrong shape, a negative cursor and a dead letter for no event."""
+"""The migrations on Postgres 18: they create exactly the mapped schema, they go down and up again, 0004 keeps the rows
+that are there, and the rules refuse an approved row without an answer, a partial answer, another principal's wait, a
+push subscription of the wrong shape, a negative cursor and a dead letter for no event."""
 
 import uuid
 from collections.abc import Iterator, Mapping
@@ -41,7 +41,7 @@ async def test_migrate_upgrades_an_empty_database_and_is_idempotent() -> None:
     await migrate(fresh)
     await migrate(fresh)
     with psycopg.connect(fresh) as connection:
-        assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [("0003_delivery",)]
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [("0004_other_params",)]
         tables = connection.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1")
         assert [row[0] for row in tables] == [
             "alembic_version",
@@ -79,6 +79,32 @@ async def test_answered_at_goes_down_and_up_again() -> None:
             assert compare_metadata(MigrationContext.configure(connection), metadata) == []
         with psycopg.connect(fresh) as connection:
             assert "answered_at" in _columns(connection)
+    finally:
+        engine.dispose()
+
+
+async def test_other_params_come_to_a_populated_table_empty() -> None:
+    """0004 on a table with rows, and an insert by a replica that does not know the column yet: both empty."""
+    name = f"populated_{uuid.uuid4().hex}"
+    with psycopg.connect(postgres_dsn(), autocommit=True) as admin:
+        admin.execute(f"CREATE DATABASE {name}")
+    fresh = psycopg.conninfo.make_conninfo(postgres_dsn(), dbname=name)
+    engine = create_engine("postgresql+psycopg://", creator=lambda: psycopg.connect(fresh, **connect_kwargs(fresh)))
+    try:
+        with engine.begin() as connection:
+            command.upgrade(alembic_config(connection), "0003_delivery")
+        with psycopg.connect(fresh, autocommit=True) as sql:
+            assert "other_params_json" not in _columns(sql)
+            _insert(sql)
+        await migrate(fresh)
+        with psycopg.connect(fresh, autocommit=True) as sql:
+            _insert(sql, "t2")
+            rows = sql.execute("SELECT ticket, other_params_json FROM approvals ORDER BY ticket").fetchall()
+            assert rows == [("t1", b""), ("t2", b"")]
+        with engine.begin() as connection:
+            command.downgrade(alembic_config(connection), "0003_delivery")
+        with psycopg.connect(fresh) as sql:
+            assert "other_params_json" not in _columns(sql)
     finally:
         engine.dispose()
 

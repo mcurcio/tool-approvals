@@ -168,8 +168,8 @@ type WaiterOutcome =
 |---|---|
 | The refused call | The gate's refusal as today. The agent may end its turn or go on with other work |
 | It calls `approval_wait` anyway | Turned away: "The approvals plugin is already waiting on this ticket and has passed your reason to the approver. It will tell you the answer." |
-| **Approved** | Wake: "A person approved your call to «tool» (ticket «T»). Make the same call again now, with exactly the same arguments; it runs once." |
-| **Refused** | Wake: "A person refused your call to «tool». Their comment, quoted: «…». Calling again with the same arguments is refused while their answer stands." |
+| **Approved** | Wake: "A person approved your call to «tool» (ticket «T»). Make the same call again now, with exactly the same parameters; it runs once." |
+| **Refused** | Wake: "A person refused your call to «tool». Their comment, quoted: «…». Calling again with the same parameters is refused while their answer stands." |
 | **Expired** | Wake: "No one answered your call to «tool» in time. Calling it again asks for a new approval." |
 | Used, replaced, or the plugin cannot wait | Wake with the wait tool's own words for that state ([wait.md:41-48](../reference/wait.md)); for `replaced`, that another wait on the ticket took over |
 

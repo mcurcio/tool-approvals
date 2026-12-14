@@ -134,13 +134,13 @@ ROWS: Final = (
         Row(f"pass-notification-{m}", _notification(m), PassOn())
         for m in ("unknown/thing", "tasks/cancel", "notifications")
     ),
-    # A method that only reads as tools/call (case, padding, a confusable slash) is refused, never passed unchecked.
+    # Method names are exact: one that only resembles tools/call (case, padding, a confusable slash) is another
+    # method, passed on unchecked like any other.
     *(
-        Row(f"lookalike-{i}", _rpc(m, b'"l-1"'), Deny(MALFORMED, b'"l-1"'))
+        Row(f"lookalike-{i}", _rpc(m, b'"l-1"'), PassOn())
         for i, m in enumerate(("Tools/call", "tools/call ", "tools\u2215call", "tools\uff0fcall"))
     ),
-    # Refused as the notification it is: HTTP 400, no id (a body with no readable message keeps 200 and id null).
-    Row("lookalike-notification", _notification("Tools/call"), Deny(MALFORMED, b"", notification=True)),
+    Row("lookalike-notification", _notification("Tools/call"), PassOn()),
     # The wait server's route is classified as any route's: the checker passes its tools/call (CheckCore.check),
     # and every message passed on there carries the attested principal too (CheckCore.unchecked).
     Row("wait-server", tools_call(FREE), ToCheck(FREE, b"7"), server=ROUTE.server),
@@ -179,8 +179,8 @@ async def test_the_servicer_answers_each_row(gate: Gate, row: Row) -> None:
 
 
 async def test_the_wait_route_overwrites_a_client_principal_header_without_policy(gate: Gate) -> None:
-    # GATED would need a person's yes anywhere else, and the `task` member is rejected anywhere else.
-    for params in (GATED, b'{"name":"approval_wait","arguments":{},"task":{}}'):
+    # GATED would need a person's yes anywhere else, and malformed params are rejected anywhere else.
+    for params in (GATED, b'{"name":"approval_wait","arguments":1}'):
         request = authz_request(tools_call(params), server=ROUTE.server, headers={ROUTE.principal_header: "forged"})
         assert_allowed(await ext_authz(gate, request), attested=PRINCIPAL)
 

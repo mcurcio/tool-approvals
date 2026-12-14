@@ -153,6 +153,11 @@ previous release while the roll is under way) is never spent: its claim ends it 
 again. Nothing is let through; the cost is those answers. To keep it small, roll Approvals while few approvals are
 waiting or approved, and finish the roll before approvers go back to the desk.
 
+**Update the Claude Code plugin and the gate together.** The plugin (`plugins/claude-code`) recognises a refused call
+that waits for a person by matching the gate's whole text exactly, never part of it. When a release changes that text, a
+plugin of another release does not recognise it: the call is still refused and can still be approved, but the agent is
+not woken. Take both from the same release.
+
 ## Replicas
 
 | Service | Replicas | Notes |

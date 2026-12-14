@@ -1,43 +1,48 @@
 """Which exact call an approval is about, read from a tool call's raw `tools/call` params.
 
-`parse_call` is the one parser of params. The identity is the principal, the server, the tool name and the
-exact bytes of the top-level `arguments` value, never a re-encoding. `_meta` is left out (it carries a fresh
-progress token on every repeat), except that a call asking for a task is refused: a `_meta` declaring the MCP
-Tasks extension, or a `task` member (the 2025-11-25 protocol's task-augmented call). A task's later steps would
-escape the one approved call. Duplicate keys, at any depth and however escaped, are refused: two JSON readers
-could see two different calls. A NUL or a lone surrogate in a name, an argument key or an argument string is
-refused: Postgres text cannot store a NUL, and a lone surrogate has no UTF-8 bytes. Nesting deeper than
-MAX_JSON_DEPTH and a number too large for a float are refused too.
+`parse_call` is the one parser of params. The identity is the principal, the server, the tool name, the exact bytes of
+the top-level `arguments` value, and the other params: every other top-level member but `_meta`, as one JSON object of
+their exact bytes in the order sent. Nothing is re-encoded. `_meta` is left out (it carries a fresh progress token on
+every repeat).
+
+No member is refused for being unknown: a later protocol revision's field passes, and because it is part of the
+identity, the approver is shown it and a change to it is another call that needs its own yes.
+
+Keys are compared exactly, after JSON unescaping. Signals need precise keys: a differently spelled key is a different
+key, to the gate as to every reader that follows JSON's and MCP's own rules for names. One spelling is refused: a
+top-level member that is `name`, `arguments` or `_meta` in another letter case (`_miscased`), because a server that
+ignores letter case in field names could run it in place of the one the gate judged. Keys inside a member are never
+judged by their letter case.
+
+A NUL or a lone surrogate anywhere in the params, in a key or a string at any depth, is refused: Postgres text cannot
+store a NUL, a lone surrogate has no UTF-8 bytes, and a reader that ends a string at its NUL or drops a lone surrogate
+would read a key the gate never saw.
+
+Duplicate keys, at any depth and however escaped, are refused: two JSON readers could see two different calls.
+Nesting deeper than MAX_JSON_DEPTH and a number too large for a float are refused too (`kernel.json_text`).
 """
 
 import hashlib
-import json
-import math
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
+from tool_approvals.kernel.json_text import MAX_JSON_DEPTH, Item, Malformed, check_depth, members_of
 from tool_approvals.kernel.names import Digest, Fingerprint, Principal, RequirementName, ServerName, ToolName
 from tool_approvals.kernel.words import AgentWords
 
 TOOLS_CALL: Final = "tools/call"  # the JSON-RPC method of an MCP tool call
-TASKS_PREFIX: Final = "tasks/"  # the MCP Tasks methods
 MAX_PARAMS_BYTES: Final = 16_384
-ALLOWED_PARAMS_KEYS: Final = frozenset({"name", "arguments", "_meta"})
 CLIENT_CAPABILITIES_META_KEY: Final = "io.modelcontextprotocol/clientCapabilities"
-TASKS_EXTENSION: Final = "io.modelcontextprotocol/tasks"  # refused in _meta[clientCapabilities]["extensions"]
-# Objects and arrays open at once, the params object itself the first. A google.protobuf.Struct survives a binary
-# round trip through upb, whose recursion limit is 100, only up to 34 levels of objects (measured on protobuf
-# 7.36.2; each level costs a Struct, a map entry and a Value); 32 keeps every accepted call within that with room to
-# spare, so a policy or store that carries arguments as a Struct never meets a call it cannot read. It also bounds
-# the decoder's recursion far below Python's limit.
-MAX_JSON_DEPTH: Final = 32
+TASKS_EXTENSION: Final = "io.modelcontextprotocol/tasks"  # the extension id that declares MCP Tasks
 
-_WHITESPACE: Final = frozenset(" \t\n\r")  # JSON's insignificant whitespace (RFC 8259 §2)
 _NUL: Final = "\x00"
-_TASK_PARAMS_KEY: Final = "task"  # the 2025-11-25 protocol's task-augmented tools/call
+_NAME_KEY: Final = "name"
+_ARGUMENTS_KEY: Final = "arguments"
+_META_KEY: Final = "_meta"
+_NAMED_KEYS: Final = frozenset({_NAME_KEY, _ARGUMENTS_KEY, _META_KEY})  # every other top-level member: other params
 _RPC_KEYS: Final = frozenset({"jsonrpc", "id", "method", "params"})  # a JSON-RPC 2.0 request object's members
 _RESPONSE_KEYS: Final = frozenset({"jsonrpc", "id", "result", "error"})  # a JSON-RPC 2.0 response object's members
 _RPC_VERSION: Final = "2.0"
@@ -47,7 +52,6 @@ _PRESENT: Final = b"\x01"
 
 class RejectReason(StrEnum):
     MALFORMED = "malformed"
-    TASK_REQUESTED = "task-requested"
     TOO_LARGE = "too-large"
 
 
@@ -64,6 +68,9 @@ class CallIdentity:
     server: ServerName
     tool: ToolName
     arguments_json: bytes  # the bytes of the top-level `arguments` value and nothing else; b"" when absent
+    # The other top-level members (neither `name`, `arguments` nor `_meta`) as one JSON object: `{`, each member's
+    # exact bytes (its key's opening quote to its value's end) in the order sent, joined by `,`, `}`; b"" when none.
+    other_params_json: bytes
 
     @property
     def fingerprint(self) -> Fingerprint:
@@ -80,15 +87,18 @@ def put_length_prefixed(update: Callable[[bytes], None], field: bytes) -> None:
 
 
 def _put_identity(update: Callable[[bytes], None], identity: CallIdentity) -> None:
+    """The identity's five fields, always all five, so no two identities collide."""
     for field in (identity.principal.encode(), identity.server.encode(), identity.tool.encode()):
         put_length_prefixed(update, field)
     put_length_prefixed(update, identity.arguments_json)
+    put_length_prefixed(update, identity.other_params_json)
 
 
 @dataclass(frozen=True, slots=True)
 class ParsedCall:
     identity: CallIdentity
     arguments: Mapping[str, object]  # the parsed `arguments` object, read-only; empty when absent
+    other_params: Mapping[str, object]  # the parsed other top-level members, read-only; empty when none
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,99 +125,9 @@ class RpcResponse:
     id_json: bytes  # the exact bytes of `id` (a string or a number); b"" for an error answering no readable id
 
 
-class _Malformed(ValueError):
-    pass
-
-
-def _refuse_constant(name: str) -> object:
-    raise _Malformed(f"not JSON: {name}")
-
-
-def _finite_float(text: str) -> float:
-    # 1e400 is valid JSON but overflows to inf, which no other reader agrees on. Integers are kept exact, however
-    # large (Python refuses more than 4300 digits): a residual, since a reader with 64-bit or float integers would
-    # see a different number.
-    value = float(text)
-    if not math.isfinite(value):
-        raise _Malformed("number out of range")
-    return value
-
-
-def _refuse_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    # Keys arrive unescaped, so "a" and "a" are the same key here, as they are to every other reader.
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise _Malformed("duplicate object key")
-    return result
-
-
-_DECODER: Final = json.JSONDecoder(
-    object_pairs_hook=_refuse_duplicates, parse_constant=_refuse_constant, parse_float=_finite_float
-)
-
-
-def _check_depth(text: str, limit: int = MAX_JSON_DEPTH) -> None:
-    """Refuse nesting deeper than `limit` before the decoder recurses into it."""
-    depth = 0
-    in_string = escaped = False
-    for char in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-        elif char == '"':
-            in_string = True
-        elif char in "[{":
-            depth += 1
-            if depth > limit:
-                raise _Malformed("nested too deep")
-        elif char in "]}":
-            depth -= 1
-
-
-def _skip_whitespace(text: str, index: int) -> int:
-    while index < len(text) and text[index] in _WHITESPACE:
-        index += 1
-    return index
-
-
-def _members(text: str) -> Iterator[tuple[str, object, int, int]]:
-    """Each top-level member of a JSON object text: key, parsed value, and the value's span in `text`."""
-    index = _skip_whitespace(text, 0)
-    if text[index : index + 1] != "{":
-        raise _Malformed("not an object")
-    index = _skip_whitespace(text, index + 1)
-    if text[index : index + 1] == "}":
-        index += 1
-    else:
-        while True:
-            if text[index : index + 1] != '"':
-                raise _Malformed("expected a key")
-            key, index = _DECODER.raw_decode(text, index)
-            index = _skip_whitespace(text, index)
-            if text[index : index + 1] != ":":
-                raise _Malformed("expected ':'")
-            start = _skip_whitespace(text, index + 1)
-            value, end = _DECODER.raw_decode(text, start)
-            yield key, value, start, end
-            index = _skip_whitespace(text, end)
-            separator = text[index : index + 1]
-            if separator not in {",", "}"}:
-                raise _Malformed("expected ',' or '}'")
-            index = _skip_whitespace(text, index + 1)
-            if separator == "}":
-                break
-    if index != len(text):
-        raise _Malformed("trailing data")
-
-
 def declares_tasks(meta: object) -> bool:
-    """Whether a request's `_meta` declares the MCP Tasks extension: the one reader of that declaration, used by
-    `parse_call` (to refuse a task) and by the wait server (to offer one). Anything but an object declares
-    nothing; `parse_call` refuses a non-object `_meta` itself."""
+    """Whether a request's parsed `_meta` declares the MCP Tasks extension, by exact keys: the wait server's
+    reader (to offer a task). Anything but an object declares nothing. The gate does not read it."""
     if not isinstance(meta, dict):
         return False
     capabilities = meta.get(CLIENT_CAPABILITIES_META_KEY)
@@ -218,15 +138,9 @@ def declares_tasks(meta: object) -> bool:
     return isinstance(extensions, dict | list) and TASKS_EXTENSION in extensions
 
 
-def _meta_object(meta: object) -> dict[str, object]:
-    if not isinstance(meta, dict):
-        raise _Malformed("_meta is not an object")
-    return meta
-
-
 def _check_name(name: object) -> str:
     if not isinstance(name, str) or _NUL in name:
-        raise _Malformed("not a string, or a NUL in it")
+        raise Malformed("not a string, or a NUL in it")
     name.encode()  # a lone surrogate ("\ud800") has no UTF-8 bytes to fingerprint: UnicodeEncodeError
     return name
 
@@ -244,52 +158,62 @@ def _check_strings(value: object) -> None:
             _check_strings(item)
 
 
+def _miscased(key: str) -> bool:
+    """Whether a reader that ignores letter case takes `key` for `name`, `arguments` or `_meta`, though it is none.
+
+    For these three names `casefold` is the relation of Go's encoding/json (`foldName`, Unicode simple folding): ASCII
+    letters in either case, and U+017F (long s) for `s`. The relation's one other non-ASCII letter for an ASCII one,
+    U+212A (Kelvin sign) for `k`, is in none of them, nor is a pair `casefold` alone expands a character to (`ss`)."""
+    return key not in _NAMED_KEYS and key.casefold() in _NAMED_KEYS
+
+
 def parse_call(principal: Principal, server: ServerName, params: bytes) -> ParsedCall | CallRejected:
     """The call, or why it will not be considered.
 
-    The params must be at most MAX_PARAMS_BYTES of UTF-8 JSON: an object whose keys are within
-    ALLOWED_PARAMS_KEYS, with a non-empty string `name`, an object `arguments` if any, nesting at most
-    MAX_JSON_DEPTH deep, and no number that overflows a float. A `task` member or a `_meta` declaring the Tasks
-    extension is TASK_REQUESTED. The principal and the server are non-empty; no name and no argument key or string
-    holds a NUL or a lone surrogate.
+    The params must be at most MAX_PARAMS_BYTES of UTF-8 JSON: an object with a non-empty string `name`, an object
+    `arguments` if any, an object `_meta` if any, and any other members, of any JSON type, whose keys are none of those
+    three in another letter case (`_miscased`); nesting at most MAX_JSON_DEPTH deep, with no duplicate key, no number
+    that overflows a float, and no NUL or lone surrogate in any key or string. The principal and the server are
+    non-empty, without either. Keys are otherwise compared exactly.
     """
     if len(params) > MAX_PARAMS_BYTES:
         return CallRejected(RejectReason.TOO_LARGE)
     try:
         if not principal or not server:
-            raise _Malformed("empty principal or server")
+            raise Malformed("empty principal or server")
         _check_name(principal)
         _check_name(server)  # the gateway's strings: a lone surrogate in them could not be fingerprinted either
         text = params.decode("utf-8")  # strict: a lossless round trip, so a span re-encodes to its bytes
-        _check_depth(text)
-        members: dict[str, tuple[object, int, int]] = {}
-        for key, value, start, end in _members(text):
-            if key in members:
-                raise _Malformed("duplicate top-level key")
-            members[key] = (value, start, end)
-        if _TASK_PARAMS_KEY in members:
-            return CallRejected(RejectReason.TASK_REQUESTED)
-        if not members.keys() <= ALLOWED_PARAMS_KEYS:
-            raise _Malformed("unknown top-level key")
-        if "name" not in members:
-            raise _Malformed("no name")
-        tool = ToolName(_check_name(members["name"][0]))
+        check_depth(text)
+        members = members_of(text)
+        _check_strings({key: item.value for key, item in members.items()})
+        if any(_miscased(key) for key in members):
+            raise Malformed("name, arguments or _meta in another letter case")
+        if _NAME_KEY not in members:
+            raise Malformed("no name")
+        tool = ToolName(_check_name(members[_NAME_KEY].value))
         if not tool:
-            raise _Malformed("empty tool name")
+            raise Malformed("empty tool name")
         arguments: dict[str, object] = {}
         arguments_json = b""
-        if "arguments" in members:
-            value, start, end = members["arguments"]
-            if not isinstance(value, dict):
-                raise _Malformed("arguments is not an object")
-            _check_strings(value)
-            arguments = value
-            arguments_json = text[start:end].encode()
-        if "_meta" in members and declares_tasks(_meta_object(members["_meta"][0])):
-            return CallRejected(RejectReason.TASK_REQUESTED)
-    except ValueError:  # JSONDecodeError, UnicodeError and _Malformed are ValueErrors
+        if (sent := members.get(_ARGUMENTS_KEY)) is not None:
+            if not isinstance(sent.value, dict):
+                raise Malformed("arguments is not an object")
+            arguments = sent.value
+            arguments_json = text[sent.value_start : sent.end].encode()
+        if (meta := members.get(_META_KEY)) is not None and not isinstance(meta.value, dict):
+            raise Malformed("_meta is not an object")
+    except ValueError:  # JSONDecodeError, UnicodeError and Malformed are ValueErrors
         return CallRejected(RejectReason.MALFORMED)
-    return ParsedCall(CallIdentity(principal, server, tool, arguments_json), MappingProxyType(arguments))
+    others = {key: item for key, item in members.items() if key not in _NAMED_KEYS}
+    other_params_json = b""
+    if others:
+        other_params_json = f"{{{','.join(text[item.start : item.end] for item in others.values())}}}".encode()
+    return ParsedCall(
+        CallIdentity(principal, server, tool, arguments_json, other_params_json),
+        MappingProxyType(arguments),
+        MappingProxyType({key: item.value for key, item in others.items()}),
+    )
 
 
 def read_rpc_message(body: bytes) -> RpcRequest | RpcResponse | CallRejected:
@@ -305,54 +229,50 @@ def read_rpc_message(body: bytes) -> RpcRequest | RpcResponse | CallRejected:
     """
     try:
         text = body.decode("utf-8")  # strict: the text re-encodes to exactly the body, so spans map back to bytes
-        _check_depth(text, MAX_JSON_DEPTH + 1)
-        members: dict[str, tuple[object, int, int]] = {}
-        for key, value, start, end in _members(text):
-            if key in members:
-                raise _Malformed("duplicate top-level key")
-            members[key] = (value, start, end)
-        if "jsonrpc" not in members or members["jsonrpc"][0] != _RPC_VERSION:
-            raise _Malformed("not JSON-RPC 2.0")
+        check_depth(text, MAX_JSON_DEPTH + 1)
+        members = members_of(text)
+        if "jsonrpc" not in members or members["jsonrpc"].value != _RPC_VERSION:
+            raise Malformed("not JSON-RPC 2.0")
         if "method" not in members:
             return _response(text, members)
         if not members.keys() <= _RPC_KEYS:
-            raise _Malformed("unknown top-level key")
-        if not isinstance(method := members["method"][0], str):
-            raise _Malformed("method is not a string")
+            raise Malformed("unknown top-level key")
+        if not isinstance(method := members["method"].value, str):
+            raise Malformed("method is not a string")
         id_json = _id_json(text, members)
         params = None
         if "params" in members:
-            _, start, end = members["params"]
-            byte_start = len(text[:start].encode())
-            params = Span(byte_start, byte_start + len(text[start:end].encode()))
-    except ValueError:  # JSONDecodeError, UnicodeError and _Malformed are ValueErrors
+            sent = members["params"]
+            byte_start = len(text[: sent.value_start].encode())
+            params = Span(byte_start, byte_start + len(text[sent.value_start : sent.end].encode()))
+    except ValueError:  # JSONDecodeError, UnicodeError and Malformed are ValueErrors
         return CallRejected(RejectReason.MALFORMED)
     return RpcRequest(method, id_json, params)
 
 
-def _response(text: str, members: Mapping[str, tuple[object, int, int]]) -> RpcResponse:
-    """A JSON-RPC response object, from its members (no `method` among them); raises _Malformed."""
+def _response(text: str, members: Mapping[str, Item]) -> RpcResponse:
+    """A JSON-RPC response object, from its members (no `method` among them); raises Malformed."""
     if not members.keys() <= _RESPONSE_KEYS or ("result" in members) == ("error" in members):
-        raise _Malformed("no method, and not one response")
-    if "error" in members and members.get("id", (None,))[0] is None:
+        raise Malformed("no method, and not one response")
+    if "error" in members and ("id" not in members or members["id"].value is None):
         return RpcResponse(b"")  # an error answering a request whose id could not be read
     if "id" not in members:
-        raise _Malformed("a result without an id")
+        raise Malformed("a result without an id")
     return RpcResponse(_id_json(text, members))
 
 
-def _id_json(text: str, members: Mapping[str, tuple[object, int, int]]) -> bytes:
-    """The exact bytes of `id` (a string or a number); b"" when absent; raises _Malformed for any other value."""
+def _id_json(text: str, members: Mapping[str, Item]) -> bytes:
+    """The exact bytes of `id` (a string or a number); b"" when absent; raises Malformed for any other value."""
     if "id" not in members:
         return b""
-    value, start, end = members["id"]
-    if isinstance(value, bool) or not isinstance(value, str | int | float):
-        raise _Malformed("id is not a string or a number")
-    return text[start:end].encode()
+    sent = members["id"]
+    if isinstance(sent.value, bool) or not isinstance(sent.value, str | int | float):
+        raise Malformed("id is not a string or a number")
+    return text[sent.value_start : sent.end].encode()
 
 
 def shown_digest(identity: CallIdentity, words: AgentWords | None, requirement: RequirementName) -> Digest:
-    """SHA-256 of what an approver is shown: the identity's four fields, the words (a presence byte, then each
+    """SHA-256 of what an approver is shown: the identity's five fields, the words (a presence byte, then each
     optional field as a presence byte and its length-prefixed UTF-8) and the requirement name, every field as an
     8-byte big-endian length and its bytes. The one home of the digest an answer binds to."""
     digest = hashlib.sha256()

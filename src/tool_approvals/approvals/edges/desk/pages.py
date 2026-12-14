@@ -6,7 +6,7 @@ that starts a line or follows whitespace (it would otherwise sit on the characte
 
 The arguments are shown twice: the exact bytes the approval covers, which are what counts, and beside them the
 same value re-rendered as indented JSON with sorted keys, so escapes and layout in the bytes cannot hide what the
-value is."""
+value is. The call's other params, when it has any, are shown the same two ways: the approval covers them too."""
 
 import json
 import unicodedata
@@ -96,17 +96,19 @@ def review_page(  # noqa: PLR0913 (each a keyword)
         detail=detail,
         arguments=detail.call.arguments_json.decode(errors="replace"),
         rerendered=_rerendered(detail.call.arguments_json),
+        other_params=detail.call.other_params_json.decode(errors="replace"),
+        other_params_rerendered=_rerendered(detail.call.other_params_json),
         action=action,
         digest=digest,
         form_token=form_token,
     )
 
 
-def _rerendered(arguments_json: bytes) -> str:
-    """The arguments as indented JSON with sorted keys; empty when the call has none."""
-    if not arguments_json:
+def _rerendered(sent: bytes) -> str:
+    """The sent JSON (the arguments, or the other params) indented with sorted keys; empty when the call has none."""
+    if not sent:
         return ""
-    return json.dumps(json.loads(arguments_json), indent=2, sort_keys=True, ensure_ascii=False)
+    return json.dumps(json.loads(sent), indent=2, sort_keys=True, ensure_ascii=False)
 
 
 @dataclass(frozen=True, slots=True)

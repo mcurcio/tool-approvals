@@ -32,13 +32,19 @@ class Rejected(_message.Message):
         REASON_UNSPECIFIED: Rejected._Reason.ValueType  # 0
         REASON_MALFORMED: Rejected._Reason.ValueType  # 1
         REASON_TASK_REQUESTED: Rejected._Reason.ValueType  # 2
+        """no longer sent"""
         REASON_TOO_LARGE: Rejected._Reason.ValueType  # 3
+        REASON_CAPABILITY_FILTERED: Rejected._Reason.ValueType  # 4
+        """The operator filters a declared client capability and the gateway cannot cut it."""
 
     class Reason(_Reason, metaclass=_ReasonEnumTypeWrapper): ...
     REASON_UNSPECIFIED: Rejected.Reason.ValueType  # 0
     REASON_MALFORMED: Rejected.Reason.ValueType  # 1
     REASON_TASK_REQUESTED: Rejected.Reason.ValueType  # 2
+    """no longer sent"""
     REASON_TOO_LARGE: Rejected.Reason.ValueType  # 3
+    REASON_CAPABILITY_FILTERED: Rejected.Reason.ValueType  # 4
+    """The operator filters a declared client capability and the gateway cannot cut it."""
 
     REASON_FIELD_NUMBER: _builtins.int
     reason: Global___Rejected.Reason.ValueType

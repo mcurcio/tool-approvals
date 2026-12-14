@@ -41,14 +41,13 @@ failure); the [module design](module.md) goes one further (packages, import rule
 
 | Term | Meaning |
 |---|---|
-| Call | One MCP `tools/call`: principal, server, tool and the exact argument bytes |
+| Call | One MCP `tools/call`: principal, server, tool, the exact argument bytes and the other params (every other top-level params field but `_meta`) |
 | Principal | The agent's identity as the gateway authenticated it |
 | Approval | One request for a person's yes or no on one exact call |
 | Ticket | The unguessable handle of an Approval that the agent is given |
 | Check API | The gate's public contract: check a call |
-| Gateway port | What the gate's core knows of any gateway: a gateway context (attested principal and server, gateway attributes, the hook's deadline) and the exact params bytes |
+| Gateway port | What the gate's core knows of any gateway: a gateway context (attested principal and server, the hook's deadline, whether the gateway can replace params) and the exact params bytes |
 | Mapping | Thin adapter code turning one gateway's hook into the gateway port the gate decides on; each is optional |
-| Gateway attributes | Operator-named string values a mapping copies from the gateway's own metadata, for policy; never a gateway's own key names |
 | Policy port | Says "no approval needed" or "requires X" for a call; what an agent may reach at all stays the gateway's job |
 | Approval requirement | A named rule: approver groups, allowed surfaces, minimum assurance, sign-in age, deadlines |
 | Assurance level | An operator-named strength of a sign-in (for example password, MFA, passkey), read from the identity provider's `acr` claim |
@@ -72,7 +71,7 @@ failure); the [module design](module.md) goes one further (packages, import rule
 
 | Part | Does | Never does |
 |---|---|---|
-| Mapping | Builds the gateway port's context (attested caller, route, the configured attributes, the hook's deadline) and hands it with the params to the gate; renders the verdict in the gateway's encoding | Re-serialise the call; read the caller or server from the call body; let the gate's core depend on a gateway's types |
+| Mapping | Builds the gateway port's context (attested caller, route, the hook's deadline, whether its gateway can replace params) and hands it with the params to the gate; renders the verdict in the gateway's encoding | Re-serialise the call; read the caller or server from the call body; let the gate's core depend on a gateway's types |
 | Gate | Asks policy; spends or requests an Approval; stateless | List, show or answer Approvals; carry tool traffic |
 | Wait server | Serves the `approval_wait` tool; returns a Wait Task where declared | Answer, or wait on another caller's ticket |
 | Approvals | Owns Approvals, requirements, waits, answers, the audit report, events | Run a tool; decide what needs approval |
@@ -88,16 +87,19 @@ answer counts.
 ## Domain model
 
 - **Call identity** is computed over the exact parameter bytes the gateway forwards: principal, server, tool,
-  argument bytes. `_meta` is not part of it.
+  argument bytes and the other params (every other top-level field, as sent). `_meta` is not part of it.
 - **Approval lifecycle:** Waiting → Approved or Refused; no answer by the deadline is Expired (never Refused: only
   a person refuses); Approved → Used (the yes was spent) or Expired (not used within the use window). A no stands
   until the answer deadline: the same call is refused until then, and asks afresh after.
 - **One yes per exact call.** A yes is spent once; the next identical call needs a new Approval.
 - **No withdrawal.** An answer is final.
 - **Agent words** (a reason and a work reference) are quoted to the approver, never interpreted.
-- **Refused before an Approval exists:** a call that declares Tasks, carries any top-level key besides `name`,
-  `arguments` and `_meta`, carries a duplicate key, is otherwise malformed, or is too large (the full list is in
-  [the Check API reference](../reference/check-api.md#what-one-approval-covers)).
+- **Refused before an Approval exists:** a call that is malformed (for example a duplicate key, or a
+  field that is `name`, `arguments` or `_meta` in another letter case) or too large, or one
+  declaring a client capability the operator filters where its gateway cannot cut it out
+  ([which gateways can](core-tasks-exemptions.md#capability-not-a-rule)). The full list is in
+  [the Check API reference](../reference/check-api.md#what-one-approval-covers). Any other
+  params field, or a capability, that the gate does not know is never a reason to refuse.
 - **Approval requirement** replaces a fixed "human" kind: groups, allowed surfaces, minimum assurance, sign-in age,
   deadlines.
 - **Policy sits outside the Approval domain** and answers only "no approval needed" or "requires X".
@@ -150,26 +152,31 @@ The sketches below show the shape; the `.proto` files under [`proto/`](../../pro
 service CheckService { rpc Check(CheckRequest) returns (CheckResponse); }   // and POST /v1/check
 
 message CheckRequest {
+  reserved 4;                                  // gateway_attributes, removed: policy targets tools, never agents
+  reserved "gateway_attributes";
   string principal = 1;                        // the gateway's authentication of the agent, never the call body
   string server = 2;                           // the gateway's route, never the call body
   bytes params = 3;                            // the exact JSON-RPC params bytes the gateway will forward
-  map<string, string> gateway_attributes = 4;  // opaque, from the gateway's own metadata (policy input)
+  bool replaces_params = 5;                    // the caller can forward params other than these (pass_with_params)
 }
 message CheckResponse {
   oneof verdict {
     Pass pass = 1;                             // no approval needed, or a yes was just spent
     Pending pending = 2;                       // ticket: call approval_wait, then repeat the call
     Refused refused = 3;                       // a person's standing no, with an optional quoted comment
-    Rejected rejected = 4;                     // reason: malformed, task-requested or too-large
+    Rejected rejected = 4;                     // reason: malformed, too-large or capability-filtered
     Unavailable unavailable = 5;               // fail closed
     QueueFull queue_full = 6;                  // the caller has too many Approvals waiting
+    PassWithParams pass_with_params = 9;       // pass, with the params the caller forwards in place of its own
     // field 8 is kept for the executor's verdict (the gated call returned as a Task)
   }
-  string agent_text = 7;                       // what the agent is told; empty only for pass
+  string agent_text = 7;                       // what the agent is told; empty only for a pass
 }
 ```
 
-**The v1 rule:** a caller treats any verdict kind it does not know as a refusal, so new kinds are additive.
+**The v1 rule:** a caller treats any verdict kind it does not know as a refusal, so new kinds are additive. v1
+changes by adding; while the project is on 0.x a release may also remove a field, reserving its number and name,
+and is marked breaking.
 `Rejected` and `Refused` are shared with the internal ApprovalRequests contract: one name, one reason list.
 
 ### The wait
@@ -198,7 +205,7 @@ nothing ([service design](service.md#key-flows)).
 ### Policy port
 
 ```ts
-interface Policy { decide(principal, server, tool, args, gatewayAttributes): PolicyVerdict }
+interface Policy { decide(server, tool, args, otherParams): PolicyVerdict }   // rules target tools, never agents
 type PolicyVerdict = { kind: "none" } | { kind: "require"; requirement: RequirementName };  // an unknown name refuses
 
 interface ApprovalRequirement {      // config; every name checked at load
@@ -257,8 +264,11 @@ A later executor that returns the gated call itself as a Task needs no breaking 
 caller of `claim` (the only way a yes is spent), the Check API gains one verdict kind (additive by the v1 rule),
 and its task record joins the wait records.
 
-**Tasks behind a gateway.** A Task is an answer, and a hook cannot answer (E1), so only the wait returns one.
-Gated calls that declare Tasks stay refused behind gateways, because the follow-ups would skip the gate (E3).
+**Tasks behind a gateway.** A Task is an answer, and a hook cannot answer (E1), so of this project's parts only the
+wait returns one. The gate does not act on Tasks: the server may answer a call the gate let through with a task of its
+own. Its follow-ups skip agentgateway's guardrail (E3) and pass the gate unchecked elsewhere, and neither opens a way
+round an approval, because no `tasks/*` message starts work ([the evidence](core-tasks-exemptions.md#evidence-tasks-follow-ups-start-no-work)).
+An operator may filter client capabilities by name ([the capability filter](core-tasks-exemptions.md#the-capability-filter-optional)).
 
 ## Deploying it
 
@@ -302,8 +312,10 @@ The floor guards strength, not isolation: keeping Approvals unreachable from age
 ## Costs, deferrals and limits
 
 - **Costs:** three bespoke contracts (Check API, Answers API, ApprovalRequests); a policy hop inside the gateway's
-  time budget; an integrated surface is only as trustworthy as its wiring (capped per surface); gated calls that
-  declare Tasks stay refused behind gateways; the floor guards strength, not deployment isolation.
+  time budget; an integrated surface is only as trustworthy as its wiring (capped per surface); a gateway that
+  cannot replace params refuses calls declaring a capability the operator filters
+  ([which gateways can](core-tasks-exemptions.md#capability-not-a-rule)); `tasks/update` can steer work already approved; the floor guards
+  strength, not deployment isolation.
 - **Deferred:** automated review as a member of a requirement; OIDC CIBA; the executor (call as Task) at its seam.
 - **Not planned:** more than one approver per Approval; holding the gated call open; a gateway-less proxy.
 
@@ -316,17 +328,18 @@ once. The same refusal and claim through Envoy's `ext_authz` and through a plain
 assurance-cap rule for integrated surfaces is proven inside Approvals against real Postgres; its end-to-end path
 runs through the Answers API (milestone 3), in the e2e tracer.
 
-**Gateway breadth (milestone 2):** every adapter builds the same gateway context; the rules file matches gateway
-attributes; Envoy's requests are classified by one pure table; a gateway hook may authenticate with mTLS; an
-inbound gRPC deadline bounds the check; a claim re-checks how long after the sign-in the yes was given and caps the
-use window from the answer's own moment. One conformance suite runs the same cases through agentgateway, Envoy
-and a plain Check API caller (gRPC and JSON), each case an adapter cannot express skipped by name with its reason.
+**Gateway breadth (milestone 2):** every adapter builds the same gateway context; the rules file matched gateway
+attributes (removed by [core-tasks-exemptions](core-tasks-exemptions.md): rules target tools); Envoy's requests are
+classified by one pure table; a gateway hook may authenticate with mTLS; an inbound gRPC deadline bounds the check; a
+claim re-checks how long after the sign-in the yes was given and caps the use window from the answer's own moment. One
+conformance suite runs the same cases through agentgateway, Envoy and a plain Check API caller (gRPC and JSON), each
+case an adapter cannot express skipped by name with its reason.
 
 | Milestone | Delivers |
 |---|---|
 | 0 | Repository, CI, release automation, the shared call parser, these design docs |
 | 1 | Tracer: Check API v1, requirement on Approval and claim, rules-file policy, config with floor and registry, held wait and Wait Task create and get, minimal desk with step-up |
-| 2 | Gateway breadth: gateways as optional adapters behind one port, full `ext_authz` classification, gateway-attribute policy, mTLS, inbound deadlines, one conformance suite for every adapter |
+| 2 | Gateway breadth: gateways as optional adapters behind one port, full `ext_authz` classification, gateway-attribute policy (removed by [core-tasks-exemptions](core-tasks-exemptions.md)), mTLS, inbound deadlines, one conformance suite for every adapter |
 | 3 | Approvers' side: desk complete, Answers API with per-surface credentials and caps, audit report, CloudEvents channels, Web Push, retention, compose and Helm chart: the first deployable release |
 | 4 | Wait Task complete: cancel, replacement, caps, time to live, the Envoy wait route |
 | 5 | AuthZEN and OPA policy adapters |

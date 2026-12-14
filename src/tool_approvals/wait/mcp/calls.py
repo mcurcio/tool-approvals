@@ -11,12 +11,14 @@ from starlette.requests import Request
 
 from tool_approvals.auth.asgi import authenticate
 from tool_approvals.auth.registry import Registry
-from tool_approvals.kernel.calls import TASKS_PREFIX, TOOLS_CALL
+from tool_approvals.kernel.calls import TOOLS_CALL
 from tool_approvals.kernel.methods import Method
 from tool_approvals.kernel.names import Principal, Ticket, is_principal
 from tool_approvals.kernel.requests import WaitReport
 from tool_approvals.kernel.words import AgentWords
 from tool_approvals.wait.core.wording import NO_PRINCIPAL, next_step, refusal
+
+_TASKS_PREFIX: Final = "tasks/"  # the MCP Tasks methods
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +46,7 @@ class WaitCallGuard:
         self._registry: Final = registry
 
     async def __call__(self, ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
-        if ctx.method == TOOLS_CALL or ctx.method.startswith(TASKS_PREFIX):
+        if ctx.method == TOOLS_CALL or ctx.method.startswith(_TASKS_PREFIX):
             require_wait_call(ctx, self._registry)
         return await call_next(ctx)
 

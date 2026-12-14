@@ -37,13 +37,22 @@ DEFAULT_WAIT_TOOL = "approvals-wait_approval_wait"
 MAX_TOOL_CHARS = 200  # how much of a tool name a wake quotes
 
 # The gate's pending refusal (tool-approvals' `gate.core.wording.agent_text`), whole: the wait tool and the ticket,
-# each a JSON string literal. A test keeps this pattern and that wording in step. It must be the entire error, not
-# found inside one: a tool behind the gateway can write the gate's words into its own error, the gate writes only
-# these. Whether Claude Code's `error` is exactly the result's text is the live tracer's to show.
+# each a JSON string literal, then one sentence per form of the call that runs without approval, if the rule has any,
+# and one fixed sentence when the gate left some out to keep the text short enough for Claude Code not to cut it.
+# Tests keep these patterns and that wording in step. It must be the entire error, not found inside one: a tool behind
+# the gateway can write the gate's words into its own error, the gate writes only these. Whether Claude Code's `error`
+# is exactly the result's text is the live tracer's to show.
+_STRING = r'"(?:[^"\\\x00-\x1f]|\\(?:["\\bfnrt]|u[0-9a-f]{4}))*"'  # as json.dumps writes one
+_VALUE = rf"(?:{_STRING}|true|false|-?[0-9]+)"
+_ARGUMENT = rf"(?:optionally )?{_STRING} (?:matching {_STRING}|one of {_VALUE}(?:, {_VALUE})*)"
+_EXEMPT_FORM = (
+    rf" This tool runs without approval when called with (?:no arguments|only: {_ARGUMENT}(?:; {_ARGUMENT})*)\."
+)
+_MORE_FORMS = r" This tool has more forms that run without approval, too long to list here\."
 _PENDING = re.compile(
-    r"This call needs a person's approval before it can run\. Call the tool \"(?:[^\"\\]|\\.)*\" with the ticket "
-    r"\"(" + waiter.TICKET_PATTERN + r")\" to wait for their answer; once it reports the call approved, make this "
-    r"exact call again, with the same arguments\."
+    rf"This call needs a person's approval before it can run\. Call the tool {_STRING} with the ticket "
+    rf'"({waiter.TICKET_PATTERN})" to wait for their answer; once it reports the call approved, make this '
+    rf"exact call again, with the same parameters\.(?:{_EXEMPT_FORM})*(?:{_MORE_FORMS})?"
 )
 
 
@@ -115,15 +124,16 @@ def wake_text(tool: str, ticket: str, outcome: waiter.Outcome) -> str | None:
     if isinstance(outcome, waiter.Approved):
         return (
             f"A person approved your call to {quoted(tool, MAX_TOOL_CHARS)} (ticket {quoted(ticket, 64)}). Make the "
-            "same call again now, with exactly the same arguments; it runs once."
+            "same call again now, with exactly the same parameters; it runs once."
         )
     return None
 
 
-def run(stdin: IO[str], stderr: IO[str], env: Mapping[str, str]) -> int:  # noqa: PLR0911 (one return per filter)
-    """The hook: read the event, wait if it is the gateway's pending refusal, and return the exit code."""
+def run(stdin: IO[bytes], stderr: IO[str], env: Mapping[str, str]) -> int:  # noqa: PLR0911 (one return per filter)
+    """The hook: read the event, wait if it is the gateway's pending refusal, and return the exit code. The event is
+    UTF-8 whatever the locale, so it is decoded here, never by a text stream."""
     try:
-        event = json.load(stdin)
+        event = json.loads(stdin.read().decode("utf-8"))
     except ValueError:
         return QUIET
     if not isinstance(event, dict):
@@ -155,4 +165,4 @@ def _misconfigured(stderr: IO[str], env: Mapping[str, str], keys: tuple[str, ...
 
 
 if __name__ == "__main__":
-    sys.exit(run(sys.stdin, sys.stderr, os.environ))
+    sys.exit(run(sys.stdin.buffer, sys.stderr, os.environ))

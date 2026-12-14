@@ -52,13 +52,10 @@ COMPOSE_FILE: Final = Path(__file__).with_name("compose.yaml")
 PORTS_FILE: Final = "ports.yaml"  # under E2E_DIR: the compose file over COMPOSE_FILE that publishes PUBLISHED
 TOOL_SERVERS: Final = ("files", "notes")  # echo tool routes behind both gateways
 WAIT_SERVER: Final = "approvals-wait"  # wait_route.server
+FILTERED_EXTENSION: Final = "io.example/filtered"  # the one extension gate.client_capabilities denies
 PRINCIPAL_HEADER: Final = "x-approvals-principal"
 PRINCIPAL_KEY: Final = "principal"  # gate.ext_mcp.principal_key
 SERVER_KEY: Final = "server"  # gate.ext_authz.server_key
-# The one gateway attribute the stack maps (conformance case 12): the attested principal again, under another name
-# and from its own source in each mapping, so a rule can match on it. Every gateway attests it on every call.
-CALLER_ATTRIBUTE: Final = "caller"
-ATTRIBUTE_GATED: Final = "-attribute-gated"  # a principal ending so needs approval on TOOL_SERVERS[1] (`notes`)
 DRAIN: Final = "1s"  # each service's stop drain: no load balancer to move away here, so the shortest there is
 # gate.ext_authz.hook_timeout, and Envoy's raised timeout: agentgateway's own fixed 10 s for its processors, so a
 # gate slower than both hooks needs one delay. Above the gate's check budget (5 s), as `config check` demands.
@@ -124,6 +121,7 @@ class StoredApproval:
     server: str
     tool: str
     arguments_json: bytes
+    other_params_json: bytes
     state: str
 
 
@@ -305,11 +303,7 @@ def render(  # noqa: PLR0913 (every setting a case varies)
     agw = agentgateway.config(
         servers={name: f"http://echo:{ECHO_PORT}{envoy.mcp_path(name)}" for name in TOOL_SERVERS},
         agents=agents_jwt,
-        guardrail=(
-            (Hook(*ext_mcp, ca_file=ca, bearer=hook_bearer), PRINCIPAL_KEY, {CALLER_ATTRIBUTE: "jwt.sub"})
-            if guardrails
-            else None
-        ),
+        guardrail=((Hook(*ext_mcp, ca_file=ca, bearer=hook_bearer), PRINCIPAL_KEY) if guardrails else None),
         wait=wait,
         waiter_audience=WAITER_AUDIENCE,
     )
@@ -396,6 +390,7 @@ def _service_config(
         "gate": {
             "listeners": {"health": health},
             "drain": DRAIN,
+            "client_capabilities": {"extensions": {"deny": [FILTERED_EXTENSION]}},
             "approvals": {
                 "address": f"dns:///approvals:{APPROVALS_REQUESTS_PORT}",
                 "ca": "/e2e/tls/ca.pem",
@@ -410,7 +405,6 @@ def _service_config(
                 "listener": listener(GATE_EXT_MCP_PORT),
                 "principal_key": PRINCIPAL_KEY,
                 "exposed_wait_tool": exposed_wait_tool,
-                "attributes": {CALLER_ATTRIBUTE: [CALLER_ATTRIBUTE]},
             },
             "ext_authz": {
                 "listener": listener(GATE_EXT_AUTHZ_PORT),
@@ -418,17 +412,11 @@ def _service_config(
                 "principal_path": [envoy.JWT_FILTER, envoy.JWT_PAYLOAD_KEY, "sub"],
                 "server_key": SERVER_KEY,
                 "exposed_wait_tool": exposed_wait_tool,
-                "attributes": {CALLER_ATTRIBUTE: {"metadata": [envoy.JWT_FILTER, envoy.JWT_PAYLOAD_KEY, "sub"]}},
             },
             "policy": {
                 "kind": "rules",
                 "rules": [
                     {"server": TOOL_SERVERS[0], "tool": GATED_TOOL, "require": REQUIREMENT},
-                    {
-                        "server": TOOL_SERVERS[1],
-                        "attributes": {CALLER_ATTRIBUTE: f"*{ATTRIBUTE_GATED}"},
-                        "require": REQUIREMENT,
-                    },
                 ],
                 "default": "none",
             },
@@ -560,13 +548,14 @@ class _PostgresStore:
     async def approval(self, ticket: str) -> StoredApproval | None:
         async with await psycopg.AsyncConnection.connect(self._dsn) as connection:
             cursor = await connection.execute(
-                "SELECT ticket, principal, server, tool, arguments_json, state::text FROM approvals WHERE ticket = %s",
+                "SELECT ticket, principal, server, tool, arguments_json, other_params_json, state::text "
+                "FROM approvals WHERE ticket = %s",
                 (ticket,),
             )
             row = await cursor.fetchone()
         if row is None:
             return None
-        return StoredApproval(row[0], row[1], row[2], row[3], bytes(row[4]), row[5])
+        return StoredApproval(row[0], row[1], row[2], row[3], bytes(row[4]), bytes(row[5]), row[6])
 
     async def tickets(self, principal: str) -> list[str]:
         async with await psycopg.AsyncConnection.connect(self._dsn) as connection:
@@ -625,8 +614,7 @@ def check_api_gateways(  # noqa: PLR0913 (one caller's whole addressing)
     *, json_url: str, grpc_target: str, bearer: str, ca: Path, echo_url: str, echo: EchoTool
 ) -> tuple[CheckApiGateway, CheckApiGateway]:
     """A plain Check API caller over JSON (POST `json_url`) and one over gRPC (`grpc_target`), both over TLS with
-    the `check-client` bearer, each attesting the principal as CALLER_ATTRIBUTE too, as the gateways do, and
-    forwarding a passed call to the echo tool at `echo_url`."""
+    the `check-client` bearer, and forwarding a passed call to the echo tool at `echo_url`."""
     certificate = ca.read_bytes()
 
     def metadata(with_bearer: bool) -> dict[str, str]:
@@ -664,7 +652,6 @@ def check_api_gateways(  # noqa: PLR0913 (one caller's whole addressing)
             binding,
             ask=over_json if binding == "json" else over_grpc,
             tool_url_of=lambda server: f"{echo_url}{envoy.mcp_path(server)}",
-            attributes_of=lambda principal: {CALLER_ATTRIBUTE: principal},
             received=lambda: len(echo.received()),
         )
 

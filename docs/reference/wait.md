@@ -91,12 +91,17 @@ known limit below.
 without an `Mcp-Name` header, and the MCP Python SDK does not send one, so an SDK client behind agentgateway can
 open a Wait Task but not read it ([agentgateway](agentgateway.md)).
 
-**The gated call itself is never a task.** A gateway's hook judges one request; a task's follow-up requests
-(`tasks/*`) would not pass through it. So the gate rejects every `tools/call` that declares Tasks (`task-requested`),
-gated or not, except the wait tool on the wait route; the check runs before policy. The agent makes the call again
-without asking for a task. A client that declares Tasks on every call by itself cannot do that, so behind the gate
-it reaches only the wait tool. With no task behind any call the gate let through, the gate passes `tasks/*` itself
-unchecked, behind every gateway (as it passes every method but `tools/call`).
+**A gated call may become a task of its own server's.** The gate does not act on Tasks: a `tools/call` with a `task`
+field, or one declaring Tasks, is checked like any other and reaches its server as it was sent. The `task` field is
+part of what the approval covers ([what one approval covers](check-api.md#what-one-approval-covers)); the declaration,
+in `_meta`, is not. The server may answer a call the gate let through with a task. The approval covers that call, and
+the task's follow-ups (`tasks/get`, `tasks/update`, `tasks/cancel`) start no new work, so the gate passes them
+unchecked behind every gateway, as it passes every method but `tools/call`. One cost: `tasks/update` can deliver input
+to a task already approved, and nobody approves that input.
+
+An operator who does not want Tasks declared to tool servers filters the extension by name
+([`gate.client_capabilities`](configuration.md#the-capability-filter-client_capabilities)). The filter never touches
+the wait tool's own calls.
 
 ## Through the gateways
 

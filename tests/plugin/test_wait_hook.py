@@ -6,8 +6,10 @@ input, with `mcp_server` as McpServerProvenance), its `error` the gate's pending
 session. What a live session's `error` holds for an MCP `isError` result is the tracer's to show.
 """
 
+import io
 import json
 import os
+import runpy
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -25,6 +27,7 @@ from tool_approvals.gate.core.check import Pending, Unavailable
 from tool_approvals.gate.core.wording import agent_text
 from tool_approvals.kernel.names import Ticket
 from tool_approvals.kernel.requests import QueueFull, Refused
+from tool_approvals.kernel.whitelists import ArgumentSpec, Value, ValueKind, Whitelist
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 PLUGIN: Final = ROOT / "plugins" / "claude-code"
@@ -34,8 +37,25 @@ TICKET: Final = "dGlja2V0LTAxMjM0NTY3ODk"
 TOKEN: Final = "the-waiter-token"  # noqa: S105 (a test value)
 WAKE: Final = (
     'A person approved your call to "mcp__gateway__files_read_file" (ticket "dGlja2V0LTAxMjM0NTY3ODk"). Make the '
-    "same call again now, with exactly the same arguments; it runs once.\n"
+    "same call again now, with exactly the same parameters; it runs once.\n"
 )
+# A rule's exemptions as the gate words them: every kind of value, and text that tries to end its own quoting.
+EXEMPTIONS: Final = (
+    Whitelist(
+        {
+            "mode": ArgumentSpec(
+                (Value(ValueKind.STR, "dry-run"), Value(ValueKind.STR, 'a". b\\\n')), None, optional=False
+            ),
+            "count": ArgumentSpec((Value(ValueKind.INT, -3), Value(ValueKind.BOOL, value=True)), None, optional=True),
+            "target": ArgumentSpec((), r'[a-z]\d{0,62}"; `', optional=True),
+        }
+    ),
+    Whitelist({}),
+)
+PENDING_WITH_EXEMPTIONS: Final = agent_text(Pending(Ticket(TICKET), EXEMPTIONS), hook.DEFAULT_WAIT_TOOL)
+# More exempt forms than the gate lists: some are left out, and its text ends by saying so.
+LONG_FORM: Final = Whitelist({"target": ArgumentSpec((), "x" * 3000, optional=False)})
+PENDING_WITH_MORE: Final = agent_text(Pending(Ticket(TICKET), (*EXEMPTIONS, *[LONG_FORM] * 5)), hook.DEFAULT_WAIT_TOOL)
 
 
 # The interpreter's arguments as hooks/hooks.json gives them, with the plugin root filled in.
@@ -88,6 +108,44 @@ def test_an_approved_call_wakes_the_agent_with_the_wake_text() -> None:
     assert {r.headers["authorization"] for r in route.received} == {f"Bearer {TOKEN}"}
 
 
+def test_an_approved_call_wakes_the_agent_when_its_rule_has_exemptions() -> None:
+    with fake_route([held("approved")]) as route:
+        done = _run(_recorded(error=PENDING_WITH_EXEMPTIONS), _options(route))
+    assert (done.returncode, done.stderr) == (2, WAKE)
+    assert [r.body["params"]["arguments"] for r in route.received] == [{"ticket": TICKET}]
+
+
+def test_an_approved_call_wakes_the_agent_when_the_gate_left_some_exempt_forms_out() -> None:
+    assert "too long to list here." in PENDING_WITH_MORE
+    with fake_route([held("approved")]) as route:
+        done = _run(_recorded(error=PENDING_WITH_MORE), _options(route))
+    assert (done.returncode, done.stderr) == (2, WAKE)
+    assert [r.body["params"]["arguments"] for r in route.received] == [{"ticket": TICKET}]
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "ascii", "utf-8"])
+def test_the_event_is_read_as_utf_8_whatever_the_locale(
+    encoding: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # U+201D's last UTF-8 byte is undefined in cp1252; in ascii any of them is.
+    tool = "mcp__gateway__r\u00e9sum\u00e9"
+    exempt = (Whitelist({"title": ArgumentSpec((), "\u201c\u00e9+\u201d", optional=False)}),)
+    error = agent_text(Pending(Ticket(TICKET), exempt), hook.DEFAULT_WAIT_TOOL)
+    event = json.dumps(_recorded(error=error, tool_name=tool), ensure_ascii=False).encode()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(event), encoding=encoding))
+    with fake_route([held("approved")]) as route:
+        for key, value in _options(route).items():
+            monkeypatch.setenv(key, value)
+        with pytest.raises(SystemExit) as ended:
+            runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert ended.value.code == 2
+    assert capsys.readouterr().err == WAKE.replace('"mcp__gateway__files_read_file"', json.dumps(tool))
+
+
+def test_input_that_is_not_utf_8_is_left_alone() -> None:
+    assert hook.run(io.BytesIO(b'{"error": "\xff"}'), io.StringIO(), {}) == 0
+
+
 @pytest.mark.parametrize("state", ["refused", "expired", "used"])
 def test_an_outcome_other_than_approved_says_nothing_yet(state: str) -> None:
     with fake_route([held(state)]) as route:
@@ -122,6 +180,17 @@ def test_a_replaced_wait_says_nothing() -> None:
         {"error": "upstream tool failed: " + agent_text(Pending(Ticket(TICKET)), hook.DEFAULT_WAIT_TOOL)},
         {"error": agent_text(Pending(Ticket(TICKET)), hook.DEFAULT_WAIT_TOOL) + " and more"},
         {"error": agent_text(Pending(Ticket(TICKET)), hook.DEFAULT_WAIT_TOOL) * 2},
+        # The same around the exempt forms: only whole sentences of the gate's own may follow.
+        {"error": PENDING_WITH_EXEMPTIONS + " and more"},
+        {"error": PENDING_WITH_EXEMPTIONS.removesuffix(".")},
+        {"error": PENDING_WITH_EXEMPTIONS.replace("with no arguments", "with any arguments")},
+        {"error": PENDING_WITH_EXEMPTIONS.replace("one of -3", "one of anything, -3")},
+        # The sentence that closes a shortened list is exact, last and once; a text cut in the middle is not the gate's.
+        {"error": PENDING_WITH_MORE + " and more"},
+        {"error": PENDING_WITH_MORE.removesuffix(".")},
+        {"error": PENDING_WITH_MORE + PENDING_WITH_MORE[PENDING_WITH_MORE.rindex(" This tool") :]},
+        {"error": PENDING_WITH_MORE[:5000] + "\n\n... [1000 characters truncated] ...\n\n" + PENDING_WITH_MORE[-5000:]},
+        {"error": PENDING_WITH_EXEMPTIONS + " " + agent_text(Pending(Ticket(TICKET)), hook.DEFAULT_WAIT_TOOL)},
         {"tool_name": None},
     ],
 )
@@ -186,9 +255,25 @@ def test_the_wake_quotes_the_tool_name_escaped_and_capped() -> None:
 # The ticket contract: the hook reads back the ticket from the gate's own pending wording, for any wait tool name.
 
 
-@given(st.from_regex(r"[A-Za-z0-9_-]{1,64}", fullmatch=True), st.text(max_size=60))
-def test_the_ticket_is_read_from_the_gates_pending_refusal(ticket: str, wait_tool: str) -> None:
-    assert hook.ticket_of(agent_text(Pending(Ticket(ticket)), wait_tool)) == ticket
+_VALUES: Final = st.one_of(
+    st.text(max_size=20).map(lambda text: Value(ValueKind.STR, text)),
+    st.integers().map(lambda number: Value(ValueKind.INT, number)),
+    st.booleans().map(lambda truth: Value(ValueKind.BOOL, truth)),
+)
+_SPECS: Final = st.one_of(
+    st.builds(ArgumentSpec, st.lists(_VALUES, min_size=1, max_size=3).map(tuple), st.none(), optional=st.booleans()),
+    st.builds(ArgumentSpec, st.just(()), st.text(max_size=20), optional=st.booleans()),
+)
+_EXEMPTIONS: Final = st.lists(st.dictionaries(st.text(max_size=20), _SPECS, max_size=3).map(Whitelist), max_size=3).map(
+    tuple
+)
+
+
+@given(st.from_regex(r"[A-Za-z0-9_-]{1,64}", fullmatch=True), st.text(max_size=60), _EXEMPTIONS)
+def test_the_ticket_is_read_from_the_gates_pending_refusal(
+    ticket: str, wait_tool: str, exemptions: tuple[Whitelist, ...]
+) -> None:
+    assert hook.ticket_of(agent_text(Pending(Ticket(ticket), exemptions), wait_tool)) == ticket
 
 
 def test_the_hooks_file_runs_this_script_with_async_rewake() -> None:

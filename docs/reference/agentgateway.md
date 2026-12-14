@@ -189,14 +189,6 @@ wait_route:
 5 s) must stay below it, so a slow check is refused by the gate rather than cut off by the gateway. If the
 guardrail call carries a gRPC deadline, the gate also finishes 250 ms before it.
 
-**Gateway attributes for policy.** To let policy rules match a value agentgateway attested (a tenant claim, say),
-add it to the processor's `metadata` beside the principal, as any CEL expression, and name it in
-`gate.ext_mcp.attributes` with its key path into that metadata: one key for a string value, more keys to descend
-into a value that is itself a map. For example, `metadata: {principal: jwt.sub, tenant: jwt.tenant}` on the
-gateway and `attributes: {tenant: [tenant]}` on the gate. The gate copies only the names listed; a value that is
-missing or not a string is left out, and a rule that reads it refuses the call as `unavailable`
-([configuration](configuration.md#gate)).
-
 **mTLS instead of the bearer.** The hook may present a client certificate in place of `backendAuth.key`, where the
 gateway can send one on this connection: name the certificate's SHA-256 fingerprint in the registry entry and set
 `tls.client_ca` on `gate.ext_mcp.listener` ([configuration](configuration.md#registry-who-may-call-whom)).
@@ -206,6 +198,7 @@ gateway can send one on this connection: name the certificate's SHA-256 fingerpr
 | Gate verdict | Through agentgateway |
 |---|---|
 | Pass | The call is forwarded unchanged. The gate removes `wait_route.principal_header` from it, so no tool server sees a copy the client sent |
+| Pass, with something the capability filter cut | The call is forwarded with the params less what was cut, and the same header removed |
 | Pass on the wait route | The call is forwarded unchanged but for `wait_route.principal_header`, which the gate sets to the attested principal (and the wait target sets again, to the same value) |
 | Any refusal (pending, refused, rejected, queue full, unavailable) | A `tools/call` result with `isError: true` and the refusal's words (the Check API's `agent_text`) as its text. The gate answers `PERMISSION_DENIED` for pending, refused and rejected, `RESOURCE_EXHAUSTED` for queue full and unavailable |
 | The gate cannot be reached | agentgateway's own error for a failed processor (`failClosed`); the call does not run |
@@ -216,12 +209,17 @@ ticket "…"" as a failed tool call, calls the wait tool, and repeats the origin
 **Other methods and Tasks.** The guardrail is sent `tools/call` alone; agentgateway forwards every other method
 itself, `tasks/*` included, the wait target writing the principal header on each of the wait route's
 ([the wait target](#the-wait-target)). That is the gate's one rule behind every gateway (the Envoy adapter, which sees every
-request, applies it in the gate: [which requests pass](envoy.md#which-requests-pass)), with one gap: the gate never
-sees a method agentgateway does not itself read as `tools/call`, so it cannot refuse one that only reads as it
-(`Tools/call`, `tools/call `, `tools∕call`), as it does behind Envoy. Such a call reaches the server unchecked; it
-runs only on a server that normalises method names. Because `tasks/*` follow-ups
-are not checked, a gated call that asks to run as a task would escape the approved call: the gate rejects it
-(`task-requested`). The wait tool itself is offered as a task to clients that declare Tasks
+request, applies it in the gate: [which requests pass](envoy.md#which-requests-pass)). Method names are exact: a
+method that only resembles `tools/call` (`Tools/call`, `tools/call `) is another method and passes unchecked behind
+either gateway. `tasks/*`
+follow-ups start no new work, so a gated call may ask to run as a task or declare Tasks: the gate passes it like any
+other call, its params unchanged ([MCP Tasks](wait.md#mcp-tasks)). When the operator filters a client capability or an
+extension ([`gate.client_capabilities`](configuration.md#the-capability-filter-client_capabilities)), the guardrail
+answers `mutated` with the params less what was cut (and the same principal-header mutation), so the server never sees
+it ([which gateways can](../design/core-tasks-exemptions.md#capability-not-a-rule)). agentgateway runs no other RBAC on a mutated request, one more reason the
+guardrail stays the last processor. On revisions before `2026-07-28` agentgateway v1.7.0 itself empties a call's client
+capabilities and drops a `task` field before any processor, so neither the gate nor the server sees them there. The wait
+tool itself is offered as a task to clients that declare Tasks
 ([the wait tool](wait.md#mcp-tasks)).
 
 **Known limit: Wait Tasks through agentgateway v1.7.0 with the MCP Python SDK.** On protocol `2026-07-28`

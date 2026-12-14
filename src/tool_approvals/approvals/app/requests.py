@@ -83,7 +83,8 @@ class RequestService:
     def _known(
         self, call: CallRef, requirement: RequirementName
     ) -> tuple[CallIdentity, Requirement] | Rejected | UnknownRequirement:
-        """The call's identity and the requirement as configured now, or why neither is considered."""
+        """The call's identity and the requirement as configured now, or why neither is considered: params
+        `parse_call` refuses, or a requirement Approvals does not know."""
         current = self._rules.requirements.get(requirement)
         if current is None:
             return UnknownRequirement()

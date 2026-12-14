@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,tool_approvals/contract/calls/v1/calls.proto\x12 tool_approvals.contract.calls.v1\"\xb6\x01\n\x08Rejected\x12\x41\n\x06reason\x18\x01 \x01(\x0e\x32\x31.tool_approvals.contract.calls.v1.Rejected.Reason\"g\n\x06Reason\x12\x16\n\x12REASON_UNSPECIFIED\x10\x00\x12\x14\n\x10REASON_MALFORMED\x10\x01\x12\x19\n\x15REASON_TASK_REQUESTED\x10\x02\x12\x14\n\x10REASON_TOO_LARGE\x10\x03\"+\n\x07Refused\x12\x14\n\x07\x63omment\x18\x01 \x01(\tH\x00\x88\x01\x01\x42\n\n\x08_commentb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,tool_approvals/contract/calls/v1/calls.proto\x12 tool_approvals.contract.calls.v1\"\xd7\x01\n\x08Rejected\x12\x41\n\x06reason\x18\x01 \x01(\x0e\x32\x31.tool_approvals.contract.calls.v1.Rejected.Reason\"\x87\x01\n\x06Reason\x12\x16\n\x12REASON_UNSPECIFIED\x10\x00\x12\x14\n\x10REASON_MALFORMED\x10\x01\x12\x19\n\x15REASON_TASK_REQUESTED\x10\x02\x12\x14\n\x10REASON_TOO_LARGE\x10\x03\x12\x1e\n\x1aREASON_CAPABILITY_FILTERED\x10\x04\"+\n\x07Refused\x12\x14\n\x07\x63omment\x18\x01 \x01(\tH\x00\x88\x01\x01\x42\n\n\x08_commentb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,9 +32,9 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'tool_approvals.contract.cal
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_REJECTED']._serialized_start=83
-  _globals['_REJECTED']._serialized_end=265
-  _globals['_REJECTED_REASON']._serialized_start=162
-  _globals['_REJECTED_REASON']._serialized_end=265
-  _globals['_REFUSED']._serialized_start=267
-  _globals['_REFUSED']._serialized_end=310
+  _globals['_REJECTED']._serialized_end=298
+  _globals['_REJECTED_REASON']._serialized_start=163
+  _globals['_REJECTED_REASON']._serialized_end=298
+  _globals['_REFUSED']._serialized_start=300
+  _globals['_REFUSED']._serialized_end=343
 # @@protoc_insertion_point(module_scope)
