@@ -1,14 +1,13 @@
-# Tasks rule, argument exemptions and precise keys: rules in the core, the same on every gateway
+# The gate is just a gate: call parameters, an optional capability filter and argument exemptions
 
-> **Status:** proposed 2026-12-11; slices A and B built. Re-derived the same day from the maintainer's answers A, B
-> and C (§0, §7): rules target tools only, gateway attributes are removed everywhere (Check API field 4 included),
-> and the gate compares keys exactly instead of guessing how other readers fold them. §9 "Revision 2" lists the code
-> changes this asks for.
-> **Layer:** module and interfaces (core rules, the policy-file schema, the Check API request). It reopens one
-> system-layer sentence (§2, "Reopened") and removes one system-layer noun, gateway attributes (§3).
+> **Status:** proposed 2026-12-11, re-derived 2026-12-14 from the maintainer's answers (§0, §7). The argument
+> exemptions and tool-only rules (§3) are built. The Tasks block that was built with them is **withdrawn**: §2
+> replaces it, and §9 "Revision 3" lists the code changes.
+> **Layer:** module and interfaces (core rules, the policy-file schema, the Check and Answers APIs). It reopens three
+> system-layer statements (§2 "Reopened") and removes one system-layer noun, gateway attributes (§3).
 >
-> `domain (agreed)` → `system (one sentence reopened, one noun removed)` → `service (unchanged)` →
-> **`module + interfaces (this page)`** → `implementation`
+> `domain (call identity gains one field)` → `system (three statements reopened, one noun removed)` →
+> `service (unchanged)` → **`module + interfaces (this page)`** → `implementation`
 >
 > **Asked of the maintainer:** nothing open (§7).
 
@@ -29,6 +28,12 @@ Verbatim, dated, tagged. Only R1 and R2 are requirements; everything else is gui
 | Guidance (A, tools) | 2026-12-11 | "Tools require approvals, not agents. We target tools, not agents, at this layer." Earlier: "At the approval layer, I am only configuring which tools — that the agent already has access to — require manual authorization. That list is absolute and there are no special clients that get to subvert approval of gated tools. And any agents that shouldn't get access would simply have it disabled entirely for that agent client." |
 | Guidance (B, keys) | 2026-12-11 | "If an extra space is a security hole, then we have an architectural problem. Signals for the approval service should have precise keys that the approval service can extract." |
 | Guidance (C, Check API) | 2026-12-11 | Picked "(A)": remove field 4 from v1 now, reserve its number and name, let this one release through the buf breaking-change check with a one-time exception, and change the docs to say a 0.x release may remove fields. No v2 |
+| Guidance (experimental, config checks) | 2026-12-14 | Leave `clientCapabilities.experimental` alone. Drop the config-load check for look-alike argument names; keep the `i`-flag refusal, the shadowed-rule check, the duplicate-list refusal and the exempt forms in the Pending text (recorded from his answers, not a quote) |
+| Guidance (unknown capabilities) | 2026-12-14 | "Neither, by design. It's up to the user to configure. Both of your options assume a whitelist design that blocks anything unexpected, but that's not future proofed to new MCP specs. A user might want a blacklist design where the proxy allows everything through except for what they don't recognize." |
+| Guidance (just a gate) | 2026-12-14 | "C. The gate is just a gate -- it allows a human to intercept and approve/deny operations. The gate is not obligated to filter, but it is a nice additional capability of the tool-approval system for the adapters that can handle it (agentgateway)." |
+| Guidance (params fields) | 2026-12-14 | "D": a `tools/call` may carry top-level params fields beyond `name`, `arguments` and `_meta`. Pass any such field, and include it in the call identity and in what the approver sees; only `_meta` stays out |
+| Guidance (filter, no rewrite) | 2026-12-14 | "A or C" (A: refuse the call and say which capability to drop; C: refuse the config at startup). How it is read: §7 answer 11 |
+| Guidance (advertisement) | 2026-12-14 | "yes", to: record editing the server's advertised capabilities as considered, not built |
 | **R1** requirement | 2026-11-12 | An approval answer counts only from a signed-in approver with a passkey confirmation under 2 minutes old. No agent can read, answer or change approvals |
 | **R2** rule | 2026-11-16 | This repository is public open source: nothing about any one installation goes in it; an installation's values are configuration |
 
@@ -36,133 +41,168 @@ Verbatim, dated, tagged. Only R1 and R2 are requirements; everything else is gui
 
 | Term | Meaning |
 |---|---|
-| Tasks declaration | On one request, `_meta["io.modelcontextprotocol/clientCapabilities"].extensions` naming `io.modelcontextprotocol/tasks`, as a member key of the object form or an element of the list form. It says the client *could* follow a task. Under SEP-2663 it is what lets a server answer that request with a task |
-| Client capabilities | The object at `_meta["io.modelcontextprotocol/clientCapabilities"]` (protocol revision `2026-07-28`): the one fixed-schema object on the call path the gate reads |
-| Capabilities allowlist | The capability names revision `2026-07-28` defines: `elicitation`, `experimental`, `extensions`, `roots`, `sampling`. The gate forwards only these members of the client capabilities (§2) |
-| Open map | An object whose member names are data, not schema: `_meta`, `extensions`, `experimental`, `arguments`. Its names are compared exactly (RFC 8259 §8.3), never folded |
-| Task request | The `task` member in `tools/call` params: an explicit ask to run this call as a task |
-| Forwarded params | The params bytes the gateway forwards after a Pass: the received bytes, or the received bytes with the client capabilities rebuilt (every Tasks declaration and every member outside the allowlist cut out) |
-| Replaces params | Whether a mapping's gateway can forward bytes other than the ones it received. For the agentgateway and Envoy mappings a fact fixed in the mapping's code; for the Check API the caller's request field. Never operator config |
+| Client capabilities | The object at `_meta["io.modelcontextprotocol/clientCapabilities"]` (protocol revision `2026-07-28`): what the client says, on this one request, that it can do |
+| Tasks declaration | Client capabilities whose `extensions` name `io.modelcontextprotocol/tasks`: the client *could* follow a task. Under SEP-2663 it is what lets a server answer that request with one |
+| Other params | Every top-level member of the `tools/call` params except `name`, `arguments` and `_meta`: today `task` (2025-11-25), `inputResponses` and `requestState` (2026-07-28), and whatever a later revision adds |
+| Capability filter | The optional setting `gate.client_capabilities`: exact names of client capabilities and of extensions to let through (`allow`) or to cut (`deny`). Not set: nothing is filtered |
+| Replaces params | Whether a mapping's gateway can forward params other than the ones it received. A fact in the mapping's code for agentgateway and Envoy, the caller's request field for the Check API; never operator config |
 | Exemption | `no_approval_when` on a requiring rule: one or more argument whitelists. A call that fits one runs without approval |
 | Argument whitelist | Every argument an exempted call may carry, each with what it accepts (`values` or `regex`) and whether it may be left out |
 | Name matcher | What a rule's `server` and `tool` hold: a glob (as before), a list of exact names, or `{regex: …}` |
-| Key fold | NFKC, casefold, NFKC again, format characters (Unicode category Cf) removed. Used only at config load, to refuse a whitelist naming two arguments that fold to one name; it lives in `config/sections.py` and never reads a call |
 | Match-anything floor | The load check that refuses a regex accepting the empty string or every probe in a fixed set (§3) |
 
-## 2. Rule 1: the Tasks rule, and precise keys on the call path
+## 2. Rule 1: what the gate reads, passes and filters
 
 ### Root cause
 
-`parse_call` treated a *declaration* (the client could follow a task) and a *request* (run this call as a task) as
-one thing: both were `task-requested`. Some MCP clients declare Tasks on every call, so behind the gate they
-reached only the wait tool. Stripping the declaration in one gateway's config works there, but puts a protection in
-config, per gateway.
+The gate blocked what it did not expect: a `task` member, a Tasks declaration, an unknown capability, an unknown params
+field. Two premises held that up, and both are gone.
 
-A second root cause sits under the first fix. JSON leaves it to each reader how it compares member names. The gate
-compares exactly; Go's `encoding/json`, filling a typed struct, matches names case-insensitively with Unicode
-folding, last key winning. So the gate and the upstream server could read the same bytes differently, and the
-previous revision's look-alike folds tried to predict every such reader. The maintainer's answer B names the class:
-signals need precise keys, not guesses at what a reader might fold.
+1. **"A task's follow-ups escape the approved call."** They skip the hook (E3), but they start no work (next
+   section). The work is the `tools/call`, which the gate has already passed or a person approved.
+2. **"What the protocol does not define today is unsafe."** Such a list is out of date with the next MCP revision. A
+   field the gate does not know is better shown to the approver than refused.
+
+### Evidence: Tasks follow-ups start no work
+
+| Message | Revision | What it does |
+|---|---|---|
+| `tasks/get` | both | Reads a task's state. [SEP-2663](https://modelcontextprotocol.io/seps/2663-tasks-extension) calls it "a pure, idempotent read" |
+| `tasks/update` | `2026-07-28` | Delivers `inputResponses` the running task asked for. A server SHOULD ignore a key "not currently outstanding for the task" |
+| `tasks/cancel` | both | Asks the server to stop the task |
+| `tasks/result`, `tasks/list` | [`2025-11-25`](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks) | Read the result of the original request; list existing tasks |
+
+A task comes into being only as the answer to a request such as `tools/call`, so no `tasks/*` message runs a tool. E3
+stays a fact and drives no rule. What it still costs is in §6: `tasks/update` can steer work already approved.
 
 ### Prior art
 
-- SEP-2663: a server may answer a declaring client with a task or a plain result; a client that did not declare
-  never gets a task.
-- agentgateway's ext_mcp result `mutated` replaces JSON-RPC `params` before forwarding, and the gateway does not
-  re-run other RBAC on the mutated request.
-- The gate already decides on exact params bytes and leaves `_meta` out of the approval fingerprint (`CallIdentity`).
-- Content Disarm and Reconstruction: rebuild a document from the structure you know, drop the rest.
-- Allowlist binding against mass assignment (OWASP): bind only named fields of a fixed-schema object.
-- RFC 9112 §6.3: an intermediary removes ambiguous framing rather than guess which reading the next hop takes.
-- I-JSON (RFC 7493): no NUL-terminated or lone-surrogate strings, so every reader sees the same text.
-- Transcoders that drop unknown fields of a known message when they re-encode it.
+- Envoy `ext_authz`, NIST SP 800-162: the decision point answers yes or no; it need not transform the request.
+- RFC 9110 §5.1: an intermediary forwards header fields it does not recognise, unless configured to block them.
+- Envoy `disallowed_headers`: filtering is an operator's setting, with names, beside the check.
+- "What is shown is what is hashed is what runs" ([system design](system.md#design-rules), rule 1).
 
 ### Alternatives
 
-| | A. Refuse `tasks/*` off the wait route | B. Each gateway's config strips the declaration | **C. The core rebuilds the capabilities; a mapping that can forward the result does (chosen)** |
+| | A. Refuse or cut what the gate does not know (built, withdrawn) | B. Pass unknown params fields, outside the identity | **C. Pass them, inside the identity; filter only when configured (chosen)** |
 |---|---|---|---|
-| Can a task stand behind a gated call? | Yes: the server still sees the declaration | No, where config is right | No per-request declaration reaches a server but the wait server; see the residual |
-| Where the rule lives | Partly in gateway config | In every gateway's config | Once, in the core |
-| Config missing | Fails open | Fails closed | No config exists; without the ability the gate refuses, as before |
+| A new MCP revision | Breaks until the gate is updated | Works | Works |
+| Does the approver see everything that runs? | Yes, by refusing the rest | No: a field could change after the yes | Yes, except `_meta` and headers (as before) |
+| Who decides what is filtered | The project | Nobody | The operator |
 
-For the keys: **cut every `_meta` key the gate does not know** was rejected. It drops other clients' metadata (trace
-context, client ids), and behind Envoy, which cannot rewrite, every call carrying such a key would be refused.
-**Fold-and-refuse** (the previous revision) was removed: it guesses at readers and cannot be complete.
+**Considered, not built: editing the capabilities a server advertises** (the `initialize` or `server/discover`
+result), as a hint to clients about what each gateway supports. It can only hint: a client's capabilities are a list
+of their own, with only extensions on both sides, and MCP has an error for a *missing* client capability (`-32021`)
+but none for an unwanted one. agentgateway could do it, with a response phase our adapter does not have. Envoy's
+ext_authz cannot edit a response, so the hint would be missing on the gateway that has the limit. The refusal below
+already enforces the difference.
 
-### Reopened: one system-layer sentence
+### Reopened: three system-layer statements
 
-`design/system.md` (§The executor seam) says "Gated calls that declare Tasks stay refused behind gateways, because
-the follow-ups would skip the gate (E3)." This record replaces it with: "A gated call's Tasks declaration is cut out
-before it reaches the server, so no task and no follow-up stands behind it (E3); a gateway that cannot replace
-params refuses a declaring call." E3 itself (no follow-up skips the gate) is unchanged. The executor seam stays open:
-an executor would answer the gated call with its own task, on its own route, as a second caller of `claim`; the
-upstream server still never sees a declaration, and the executor takes Check API verdict field 8 as reserved.
+| `design/system.md` says | Now |
+|---|---|
+| §Domain model: identity is "principal, server, tool, argument bytes" | … argument bytes **and the other params**. `_meta` is not part of it |
+| §Domain model, "Refused before an Approval exists": a call asking to run as a task or declaring Tasks, or carrying any top-level key besides `name`, `arguments` and `_meta` | Neither is refused. Only a malformed or too large call, or one whose client capabilities the operator filters where the gateway cannot cut them |
+| §The executor seam: a gated call's Tasks declaration is cut out or refused | The gate does not act on Tasks. The server may answer a passed or approved call with a task of its own; its follow-ups start no work. The seam itself stays open and needs nothing from this record |
 
-### The rule, split where the code that enforces it lives
+### The rules, split where the code that enforces them lives
 
-**In `kernel/calls.py` (`parse_call`, used by the gate and by Approvals):**
+**Reading a call, in `kernel/calls.py` (`parse_call`, used by the gate and by Approvals):**
 
-> **Reading the call's `_meta`.** A `task` member in params is refused (`task-requested`). A NUL or a lone surrogate
-> anywhere in `_meta`, in any key or string at any depth, is refused (`malformed`). Keys are compared exactly, after
-> JSON unescaping; nothing is folded. When `_meta["io.modelcontextprotocol/clientCapabilities"]` is an object it is
-> rebuilt from the capabilities allowlist: every member whose key is not exactly `elicitation`, `experimental`,
-> `extensions`, `roots` or `sampling` is cut (`tasks`, the 2025-11-25 capability; `Extensions`; anything unknown).
-> When the kept `extensions` is an object or a list, every member or element naming `io.modelcontextprotocol/tasks`
-> exactly is cut. The parsed call carries `forward_params`: the received bytes with those cuts (the splice below),
-> or none when nothing was cut. **Postcondition:** `parse_call` on `forward_params` returns the same `CallIdentity`,
-> finds nothing to cut, and the bytes before and after the `_meta` value are identical to the received ones;
-> otherwise the call is refused (`task-requested`).
+> The params are one JSON object with a non-empty string `name`, an object `arguments` if any, an object `_meta` if
+> any, and **any other top-level members, of any JSON type**. All of it meets the same bounds: at most 16,384 bytes of
+> UTF-8, 32 levels deep, no duplicate key at any depth, no number that overflows a float, and no NUL or lone surrogate
+> in any key or string. Anything else is `malformed` or `too-large`. Keys are compared exactly, after JSON
+> unescaping; nothing is folded. The call identity is the principal, the server, the tool, the exact bytes of
+> `arguments`, and the **other params**: `{`, then each other member's exact bytes (from its key's opening quote to
+> its value's end) in the order received, joined by `,`, then `}`; empty when there are none. `_meta` stays out.
 
-**In `gate/core/check.py` (`CheckCore.check`):**
+So the other params are a JSON object an approver can read, and changing one byte of them, or their order, makes
+another call that needs its own yes. The same strictness for every member is today's check, widened from `arguments`
+and `_meta` to the whole object.
 
-> **Forwarding.** Off the wait route, a parsed call with `forward_params` is refused (`task-requested`) when the
-> gateway cannot replace params (`GatewayContext.replaces_params` false). Otherwise it is decided on its identity,
-> which the cut never touches: Approvals receives `forward_params` in the `CallRef`, and a Pass names them
-> (`Pass.params`). On the wait route nothing is parsed and every call passes unchanged.
+**Deciding, in `gate/core/check.py` (`CheckCore.check`):**
 
-**In `approvals/app/requests.py` (`_known`):** a `CallRef` whose params still need a cut (`forward_params` not none)
-is refused (`task-requested`). The gate never sends one, so this keeps Approvals' own guard for every Requests
-caller.
+> The wait route passes at once, unparsed and unfiltered, as before. Any other call is parsed, then put through the
+> capability filter when one is configured, then decided by policy, the claim and the request. With no filter
+> configured the gate forwards exactly the bytes it received.
 
-**In `gate/core/messages.py`:** method names are an open, exact namespace. Only `tools/call` exactly is checked;
-every other method passes on unchecked, `TOOLS/CALL` and `tools / call` included (agentgateway never shows the gate
-another method anyway).
+**The message rule (`gate/core/messages.py`) does not change:** only a method that is exactly `tools/call` is checked;
+every other method passes on, `tasks/*` included, because none of them starts work.
 
-**The splice (exact).** The walker works on the strictly decoded text, so offsets are characters and the result is
-re-encoded as UTF-8 (lossless, because the decode was strict). A container (an object or list) holds items
-`0…n-1`; item `i` spans `[s_i, e_i)`, from its key's opening quote (object) or its value's first character (list) to
-its value's end. The bytes `[e_i, s_{i+1})` are a separator: whitespace, one comma, whitespace. With `K` the kept
-items in order, the container is rewritten as the bytes from its opening bracket to `s_0`, then each kept item
-followed, except the last kept one, by the separator that originally followed it, then the bytes from `e_{n-1}` to
-its closing bracket. Cutting every item leaves `{` + the original leading whitespace + the original trailing
-whitespace + `}` (or the list brackets). Everything outside the container is identical. The rebuild is two splices
-in order: the `extensions` items first, then the capabilities members, each on a fresh walk of the text the one
-before produced; the postcondition checks the final text.
+### The capability filter (optional)
 
-Why it holds: the server receives no per-request declaration, so under SEP-2663 it can only answer that call
-plainly; with no task behind the call there are no `tasks/*` messages to guard. A reader that folds the
-capabilities' member names (the Go case) finds only the five names the revision defines, spelled exactly, so there
-is nothing for it to fold onto `extensions`. Open maps are read exactly by every reader that follows JSON's own rule
-for names and MCP's key format, so a differently spelled key is a different key to them as to the gate. The cut
-touches only `_meta`, outside `CallIdentity`, so a yes is the same whether or not the call carried it, and the
-approver sees exactly the call that runs. The postcondition fails closed on any cut the splice got wrong.
+```yaml
+gate:
+  client_capabilities:                              # leave it out: nothing is filtered (the default)
+    capabilities: { deny: [sampling] }              # members of the client capabilities
+    extensions: { deny: ['io.modelcontextprotocol/tasks'] }   # ids inside its `extensions`
+```
 
-**Residual.** (1) `initialize` and every other non-`tools/call` message pass unchecked, so where a protocol version
-lets a session-level capability stand in for the per-request one, a server still sees it; a server that answers
-with a task despite SEP-2663 would then receive `tasks/*` follow-ups unchecked (§7 answer 4). (2) A reader that
-folds the names of an open map (`_meta`, `extensions`, a method name) breaks JSON's and MCP's own rules: the same
-class as a server that ignores SEP-2663.
+> `capabilities` and `extensions` are each optional, and each gives exactly one of `allow` and `deny`: a list of exact
+> names. A member of the client capabilities is kept when `capabilities` lets its key through; an item of
+> `extensions` (a member's key in the object form, a string in the list form) is kept when `extensions` lets its id
+> through. `allow` keeps only the names listed; `deny` keeps every name but those listed. A list not set keeps
+> everything at its level. Names are compared exactly, after JSON unescaping; another spelling is another name.
+
+- `allow: []` is valid and cuts everything at its level. A list element that is not a string has no name: `allow` cuts
+  it, `deny` keeps it. Client capabilities that are not an object, or `extensions` that is neither an object nor a
+  list, hold no names and are left as they are.
+- The filter reads `tools/call` requests off the wait route only. Capabilities a client sends once on `initialize`
+  (revisions before `2026-07-28`) never pass the gate and are not filtered. `task` is a params field, not a capability.
+- The filter touches only `_meta`, outside the identity, so a yes holds whether or not something was cut.
+
+**The cut (exact), in `kernel/capabilities.py`.** The splice already built is kept, with the operator's lists in place
+of the fixed names. It works on the strictly decoded text. A container's item `i` spans `[s_i, e_i)`, from its key's
+opening quote (object) or its first character (list) to its value's end. The container becomes the text up to `s_0`,
+then each kept item followed, except the last kept one, by the separator that originally followed it, then the text
+from the last item's end. Cutting every item leaves the brackets and their outer whitespace. The capabilities
+members go first, then, if `extensions` was kept, its items, on a fresh walk of the result. **Postcondition:** the
+result reads as a params object, filtering it again cuts nothing, and every byte outside the `_meta` value is the
+received one. A cut that breaks it is the gate's own fault: the call is `unavailable`, and logged.
 
 ### Capability, not a rule
 
-Each mapping only says whether its gateway can replace params; the rule is the core's alone. **This table is the one
-place the Envoy limit is described**; every other mention links here.
+One core rule: **cut where the gateway can forward edited params, refuse where it cannot.** A mapping only says which.
+This table is the one place the Envoy limit is described. It matters only to an operator who configured a filter.
 
-| Mapping | `replaces_params` | A `tools/call` off the wait route whose capabilities need a cut |
+| Mapping | `replaces_params` | A call carrying something the filter cuts |
 |---|---|---|
-| agentgateway ext_mcp | `true` (code) | `mutated` with the forwarded params and the same header mutation; the guardrail stays last, because the gateway runs no other RBAC on a mutated request |
-| Envoy ext_authz | `false` (code): ext_authz can change headers, never the body | `task-requested`: a client that declares Tasks, or sends a capability outside the allowlist, on every call reaches only the wait tool behind Envoy |
-| Check API | the caller's request field | `pass_with_params` when the caller sets it, else `task-requested`. A caller that sets it must forward `forward_params` **in place of** the params span; forwarding the original body fails open, and `check-api.md` says so |
+| agentgateway ext_mcp | `true` (code) | Goes on with the edited params (`mutated`, with the same header mutation). The guardrail stays last, because the gateway runs no other RBAC on a mutated request |
+| Envoy ext_authz | `false` (code): ext_authz can change headers, never the body | Refused before policy; the agent is told which names to drop |
+| Check API | the caller's request field | `pass_with_params` when the caller sets it, else refused the same way. A caller that sets it must forward `forward_params` **in place of** the params span |
+
+A configured filter therefore holds on every gateway, and loading one while Envoy is enabled is not an error. Refusing
+such a config instead (option C) would not settle a Check API caller, which says only per call whether it can replace
+params.
+
+**The refusal.** A new gate verdict, `CapabilitiesRefused`, carries the names that would have been cut. On the wire it
+is `rejected` with a new reason, `REASON_CAPABILITY_FILTERED = 4`; everywhere else it is the same kind of refusal as
+`Rejected` (code `-32001`). The agent reads, each name one JSON string literal, each once, in the order sent:
+
+> The gate will not consider this call: it declares client capabilities the operator does not let through, and this
+> gateway cannot remove them: capability "sampling", extension "io.modelcontextprotocol/tasks". Make the call again
+> without declaring them.
+
+`RejectReason.TASK_REQUESTED` goes away. `REASON_TASK_REQUESTED = 2` stays in `calls.proto`, marked as no longer
+sent: deleting an enum value is another breaking change, and answer C allowed only field 4's.
+
+### What the approver sees
+
+| Surface | Change |
+|---|---|
+| Desk review page | When there are other params, two more blocks after the arguments: "Other parameters, as sent (the approval covers these too)" and the same re-rendered, both as escaped text |
+| Answers API | `ApprovalDetail.other_params = 12` (bytes, JSON text; empty when none). An integrated surface must show it |
+| Shown digest | Covers the identity's five fields, so an answer binds to the other params as well |
+| Events, webhooks, audit, logs | Nothing: the other params are never there, as arguments never are |
+
+**Storage.** `approvals.other_params_json`, bytes, not null, default empty: an expand migration. The fingerprint and
+the shown digest always hash the fifth field, empty or not, so no two field lists collide.
+
+**A yes counts only for what was shown.** `Approval.claim` also compares the answer's stored digest with the
+Approval's own, and ends the Approval Expired (by `REQUIREMENT_ACTOR`, as for an answer that no longer meets its
+requirement) when they differ. Within one release they never differ. During a rolling upgrade an old Approvals
+replica could show a call without its other params and record a yes; its digest is the old one, so it is not spent.
 
 ## 3. Rule 2: argument exemptions, on rules that target tools
 
@@ -185,8 +225,8 @@ their only reader. They are removed from the adapters' config (`gate.ext_mcp.att
 (`PolicyInput.attributes`), the config check that every rule's attributes are mapped (`_rule_attributes`), the
 policy's missing-attribute refusal (`MissingAttribute`), and the Check API request (field 4, below).
 
-**What the policy port receives:** server, tool and arguments only (`PolicyInput(server, tool, arguments)`). When
-the AuthZEN adapter is built (milestone 5), it sends a fixed subject naming the gate.
+**What the policy port receives:** the server, the tool, the arguments and the other params, never the agent
+(`PolicyInput`). When the AuthZEN adapter is built (milestone 5), it sends a fixed subject naming the gate.
 
 **The principal stays where it is not a rule:** the call's identity (a yes is spent only by the agent that asked),
 the per-agent queue caps, binding a wait to the agent that opened it, and audit and events.
@@ -210,8 +250,8 @@ that still sends field 4 has it dropped as an unknown field; a JSON caller sendi
 An exemption sits on the requiring rule it exempts, so it can only remove that rule's approval step, never add one.
 Rules stay first-match-wins, so an exempting rule placed after a broader requiring rule never applies; the load
 check below refuses the provable case, and §6 states the rest. It is an explicit whitelist over the call's **whole**
-argument set: an argument the whitelist does not name means approval is required. On an exempting rule `server` and
-`tool` are a list or a regex, never a glob.
+argument set: an argument the whitelist does not name means approval is required, and so do other params (§2), which
+a whitelist has no way to name. On an exempting rule `server` and `tool` are a list or a regex, never a glob.
 
 **Why not a JSON Schema profile.** Infra authors know the vocabulary, and MCP tools publish `inputSchema` in it. But
 a profile would keep the names and change the meanings: JSON Schema `pattern` is an unanchored ECMA-262 search, so
@@ -247,7 +287,8 @@ double-quoted string `"\b"` is a backspace and an unknown escape is a load error
 > When the matched rule has `no_approval_when`, the call runs without approval if, and only if, it fits at least
 > one whitelist: **every** key of `arguments` is named in it (exact code points), **every** named argument not
 > marked `optional` is present, and **every** present value is accepted by its argument. Otherwise the rule's
-> `require` applies. A missing `arguments` counts as no arguments.
+> `require` applies. A missing `arguments` counts as no arguments. A call carrying any top-level params field besides
+> `name`, `arguments` and `_meta` fits no whitelist.
 
 - `values` accepts a value identical to one listed: same JSON type and value. Strings, integers and booleans only;
   `true` never equals `1`, `"1"` never equals `1`. No case folding, trimming or glob.
@@ -287,7 +328,7 @@ Open-ended repetition (`*`, `+`, `{n,}`) is allowed (§7 answer 2).
   it can never apply. (A regex is not judged.)
 - An argument with neither or both of `values` and `regex`; an empty `values`; a duplicated value; a value of a type
   that cannot be listed (YAML is read with strict types); a string holding NUL.
-- An argument name that is empty or padded, or two names in one whitelist equal under the key fold.
+- An argument name that is empty or padded. (Names that merely look alike are different names.)
 - A whitelist identical to another on the same rule; an empty `no_approval_when` list.
 - Any regex, on any rule, that RE2 cannot compile or that sets the `i` flag (RE2's `(?i)` uses Unicode simple
   folding: `(?i)k` matches U+212A, the Kelvin sign). On an exempting rule, a regex below the match-anything floor.
@@ -315,31 +356,36 @@ agent can write; approvals and answers are not touched.
   "[a-z][a-z0-9-]{0,62}"; optionally "verbose" one of true, false.` Every name, string value and pattern is one
   JSON string literal (`kernel.wording.quoted`), so a backtick, quote or newline inside one cannot end the quoting.
   The call has by then already filed an Approval (§6).
-- **The approval page** is unchanged; it already shows the exact arguments.
+- **The approval page** says nothing about exemptions; it shows the exact arguments and any other params (§2).
 
 ## 4. Conformance cases
 
-The shared golden cases (`tests/gate/cases.py`) run through every mapping. The expected result of a call whose
-capabilities need a cut depends only on `replaces_params` (§2 table).
+The shared golden cases (`tests/gate/cases.py`) run through every mapping. Only the filter rows depend on
+`replaces_params`.
 
-| Call-path case | `replaces_params` true | false |
+| Call-path case, no filter configured | Expected, on every mapping |
+|---|---|
+| Ungated call declaring Tasks (object or list form); with `tasks`, `vendor` or `experimental` capabilities | Pass, the received bytes |
+| Gated call declaring Tasks, no yes yet; then a yes held for the same call without the declaration | `Pending`; then Pass, the received bytes |
+| Ungated call with `task`, with `inputResponses` and `requestState`, with an unknown `vendorField` (a string, a list, null) | Pass, the received bytes |
+| Gated call with `task: {"ttl":1}` | `Pending`; the Approval holds `{"task":{"ttl":1}}` |
+| A yes held for that call; repeated with `ttl` 2, without `task`, with the member's whitespace changed | `Pending`, a new Approval each |
+| The same, repeated exactly, with another `_meta` or the members around `name` and `arguments` moved | Pass |
+| Two other params, repeated in the other order | `Pending` (another call) |
+| A duplicate other member, also escaped; a NUL or a lone surrogate inside one; 33 levels deep | `malformed` |
+| A NUL or a lone surrogate in `_meta`; `_meta` a string or an array | `malformed` |
+| Wait route, whatever it carries | Pass unchanged |
+| Methods `tasks/get`, `tasks/update`, `TOOLS/CALL`, `tools / call` (Envoy, Check API caller's rule) | Pass on unchecked |
+
+| Filter case | `replaces_params` true | false |
 |---|---|---|
-| Ungated call declaring Tasks (object form) | Pass, declaration cut out | `task-requested` |
-| Gated call declaring Tasks, no yes yet | `Pending`; Approvals got the cut bytes | `task-requested` |
-| Gated call declaring Tasks, a yes held for the same call without it | Pass, declaration cut out | `task-requested` |
-| Declaration under an escaped key; among other extensions; first, middle, last and only member | Only that member cut; other bytes identical | `task-requested` |
-| List form, once, twice, and once escaped (`io.modelcontextprotocol\/tasks`) | Every occurrence cut | `task-requested` |
-| Capabilities with `Extensions` beside `extensions`, each naming the Tasks id | `Extensions` cut, the id cut from `extensions` | `task-requested` |
-| A `tasks` capability member; an unknown member `vendor`; first, middle, last and only member | That member cut; other bytes identical | `task-requested` |
-| Capabilities holding only allowlisted members and no Tasks id | Pass unchanged | Pass unchanged |
-| `IO.modelcontextprotocol/clientCapabilities` naming the Tasks id (an open `_meta` key) | Pass unchanged | Pass unchanged |
-| Extension id `io.modelcontextprotocol/Tasks`, `io.modelcontextprotocol/ tasks`, `io.modelcontextprotocol∕tasks` | Pass unchanged (another id) | Pass unchanged |
-| A NUL or a lone surrogate in `_meta`: a progress-token string, an `experimental` key, a path key, an extension id | `malformed` | `malformed` |
-| `task` member | `task-requested` | `task-requested` |
-| `_meta` a string or an array | `malformed` | `malformed` |
-| Wait route declaring Tasks | Pass unchanged | same |
-| Approvals' Requests API given params that need a cut | `task-requested` | same |
-| Method `TOOLS/CALL`, `tools / call`, `tools∕call` (Envoy, Check API caller's rule) | passes on unchecked | same |
+| `deny` the Tasks id: declared in the object form, the list form (also twice, and escaped); first, middle, last, only member | Pass or `Pending`, that item cut; other bytes identical | `CapabilitiesRefused` naming it once |
+| `deny: [sampling]`, a call carrying `sampling` and `vendor` | Only `sampling` cut | refused, naming `sampling` |
+| `capabilities: {allow: [elicitation, extensions]}`, a call also carrying `vendor` and `Extensions` | Both cut | refused, naming both |
+| `extensions: {allow: []}` | Every extension cut, `{}` left | refused, naming each |
+| `deny: [extensions]` together with an `extensions` list | The member cut; its ids are not named | refused, naming `extensions` |
+| Nothing the filter cuts; no client capabilities; another spelling of a denied name | Pass, the received bytes | the same |
+| Wait route carrying a denied name | Pass unchanged | the same |
 
 | Exemption case (rule of §3) | Expected |
 |---|---|
@@ -350,63 +396,76 @@ capabilities need a cut depends only on `replaces_params` (§2 table).
 | `{mode:"dry-run"}` from two different principals | Pass for both |
 | Tool `deploy2`; server `builds2` | `Pending` |
 | Pending words of a gated call on that rule | Names both whitelists; a pattern holding a backtick and a newline renders as one JSON string |
+| `{mode:"dry-run"}` with `inputResponses`, `requestState` or `task` beside it | `Pending` |
 
-Per mapping: ext_mcp answers `mutated` with the exact bytes and the header mutation; the agentgateway end-to-end
-suite shows the upstream receives the rebuilt params and a Wait Task still opens and is read; a Check API caller
-that does not set `replaces_params` gets `task-requested`, one that does gets `pass_with_params`, and a JSON body
-with `gatewayAttributes` gets HTTP 400. Kernel tests: the postcondition refuses a deliberately broken splice (a test
-seam), and a fuzz over capabilities shapes shows every output parses with the same identity and needs no further
-cut. Config tests: one per load error; the floor against every pattern listed in §3; `(a)\1` raises `re2.error`.
+Per mapping: ext_mcp answers `mutated` with the exact bytes and the header mutation, and `pass` with no filter. The
+agentgateway end-to-end suite shows that a declaration reaches the tool when nothing is filtered, that a filtered name
+does not, that `inputResponses` and `requestState` reach the gate and the tool alike, and that a Wait Task still opens
+and is read. A Check API caller without `replaces_params` gets `REASON_CAPABILITY_FILTERED`, one with it
+`pass_with_params`; a JSON body with `gatewayAttributes` gets HTTP 400. Kernel tests: a deliberately broken splice (a
+test seam) is refused, and a fuzz over capabilities shapes and filters shows every output keeps the identity and needs
+no further cut; another shows any change to the other params changes the identity and any change to `_meta` does not.
 
 ## 5. Docs and docstrings to change
 
-- `design/system.md`: the reopened sentence (§2); the gateway-attributes noun, port and mapping rows, and the
-  CheckRequest block (field 4 reserved); milestone 2's "gateway-attribute policy" marked removed by this record.
-- `design/service.md`: declaring calls behind gateways; the policy config check and the missing-attribute failure row
-  removed.
-- `design/module.md`: `GatewayContext` (no attributes; `replaces_params`), `PolicyInput` (server, tool, arguments),
-  `ParsedCall.forward_params`, `Pass.params`, `Require.exemptions`, `Pending.exemptions`, `kernel/whitelists.py`,
-  `config/patterns.py`, `gate/policy/arguments.py`, `gate/mappings/metadata.py` (renamed from `attributes.py`);
-  `kernel/folding.py` and the gateway-attributes noun gone; the release row: a 0.x release may remove a contract
-  field, reserving its number and name.
-- Docstrings: `kernel/calls.py` (module and `parse_call`), `gate/core/check.py` (`CheckCore.check`, `Pass`),
-  `gate/core/messages.py` (exact methods; the `tasks/*` rationale rests on the cut), `gate/core/ports.py`,
-  `gate/policy/rules_file.py`, `gate/mappings/check_api.py`.
-- `wait.md`: "the gated call itself is never a task" is explained by the Tasks rule.
-- `agentgateway.md`: the guardrail may answer `mutated`, and why it stays last; §Gateway attributes deleted.
-- `envoy.md`: one line linking the capability limit; §Gateway attributes for policy deleted.
-- `check-api.md`: the request block without field 4 (reserved), `replaces_params`, `pass_with_params`,
-  `forward_params` replacing the params span; `REASON_TASK_REQUESTED` and `REASON_MALFORMED` rewritten to §2 (no
-  fold variants; NUL or lone surrogate anywhere in `_meta`); "v1 changes only by adding" becomes "v1 changes by
-  adding; while the project is on 0.x a release may also remove a field, reserving its number and name, and is
-  marked breaking". `answers-api.md` gets the same sentence.
-- `README.md`: the MCP Tasks section, the Check API block and verdict table, and any rule showing `principal` or
-  `attributes`.
-- `configuration.md` and `examples/config.yaml`: rules of four keys, name matchers, `no_approval_when`, its matching
-  text, why rules target tools (the gateway decides who may call a tool), the floor and its probes, load errors, the
-  example of §3, the JSON Schema reading, single-quoting; `ext_mcp.attributes` and `ext_authz.attributes` deleted.
-- CHANGELOG through semantic-release: the PR's squash title is `feat!:` (or carries a `BREAKING CHANGE:` footer),
-  which releases one minor version on 0.x.
+- `design/system.md`: the three reopened statements (§2); the Check API block and the limits line on declaring calls.
+  The gateway-attributes changes are made.
+- `design/service.md`: `CallRef.params` is "the bytes the gateway received"; the limits line on declaring calls, if any.
+- `design/module.md`: the `kernel.calls` row (five identity fields, no cut, no refused key), new rows for
+  `kernel.json_text` and `kernel.capabilities`; `gate.core` (the filter, `CapabilitiesRefused`); `PolicyInput`;
+  `approvals.app.requests` (no Tasks refusal); the config row (no key fold; the filter's errors); the test rows.
+- The docstrings of every module §9 touches; `gate/core/messages.py` says why `tasks/*` needs no check.
+- `wait.md`: "The gated call itself is never a task" is replaced: a server may answer an approved call with a task; the
+  approval covers the call, and the follow-ups start no work.
+- `agentgateway.md`, `envoy.md`: the Tasks paragraphs say the same; both link the table in §2 for a configured filter.
+- `check-api.md`: what one approval covers (the other params); `pass_with_params` and `replaces_params` in terms of the
+  filter; the reason table (`REASON_CAPABILITY_FILTERED` added, `REASON_TASK_REQUESTED` no longer sent,
+  `REASON_MALFORMED` without the top-level-key refusal); the known limits of §6.
+- `answers-api.md`: `other_params`, and that a surface must show it. `desk.md`: the two new blocks.
+- `README.md`: the MCP Tasks section and the verdict table.
+- `configuration.md` and `examples/config.yaml`: `gate.client_capabilities`, its errors and its effect per gateway
+  (the example leaves it commented out); the key-fold line deleted; the sentence on other params in the matching text.
+- CHANGELOG through semantic-release: the PR's squash title stays `feat!:`, one minor version on 0.x.
 
 ## 6. Costs
 
+**Of passing what the gate does not know**
+
+- **A server that folds key names can be misled.** The gate reads `name` exactly. A params object holding both `name`
+  and `Name` now passes, with `Name` among the other params; a server that matches names case-insensitively could
+  run the tool in `Name`, and if `name` is ungated nobody is asked. v0.8.1 refused such a call as an unknown key.
+  This follows from exact keys (guidance B) and from passing any field (answer "D"): such a server breaks JSON's own
+  rule for names. For a gated tool the approver sees the `Name` field.
+- **`tasks/update` can steer approved work.** It delivers input to a running, approved task and nobody approves that
+  input. The same already held for a client's answer to a server's elicitation.
+- **Each round of a multi-round call asks again.** On `2026-07-28` a tool that needs input ends the first call with
+  `input_required`, and the client sends it again with `inputResponses` and `requestState`. That is another call, so a
+  gated tool asks for a second yes, and an exempted call asks for its first.
+- **`requestState` is opaque.** The approver sees it and cannot judge it. It and `inputResponses` are stored with the
+  Approval and shown to its approvers, so anything sensitive in them is too.
+- **An integrated surface that ignores `other_params`** still sends back a digest covering it, and records a yes for
+  something it did not show. `answers-api.md` says it must be shown.
+
+**Of the filter**
+
+- Behind Envoy, a client that always declares a filtered name is refused until it stops, by the operator's choice.
+- A filter reaches per-request capabilities only, not those sent on `initialize`.
+- It is a byte splice in the kernel, guarded by its postcondition and by tests; the end-to-end suite is the build gate
+  for agentgateway's `mutated` path.
+
+**Of upgrading**
+
+- Fingerprints change: an Approval opened before the upgrade no longer matches its call, so a yes not yet spent is
+  asked for again, and a standing no is asked afresh. The old ones end at their deadlines.
+- Config files with `principal`, `attributes` or adapter `attributes` must be edited; Check API callers stop sending
+  `gateway_attributes` (JSON callers get 400 until they do).
+- The one-time exception in the contract check (§9, step 8) is dead code once a later tag exists, and is deleted in the
+  first change after that release.
+
+**Of exemptions**
+
 - **No per-agent or per-attribute requirement level.** The milestone-2 attribute-based policy is gone. An operator
   who needs a split (say, per tenant) maps it to different server names at the gateway.
-- **Breaking for operators and callers:** config files with `principal`, `attributes` or adapter `attributes` must
-  be edited; Check API callers stop sending `gateway_attributes` (JSON callers get 400 until they do). One minor
-  release on 0.x.
-- **A one-time hole in the contract check:** the release passes `buf breaking` by an exception for field deletion
-  in `check.proto` against `v0.8.1` only; the exception's CI branch is dead once a later tag exists and is deleted
-  in the first change after that release.
-- **Client capabilities outside the allowlist are cut.** The 2026-07-28 schema calls the set open, so a client's own
-  capability never reaches a server through the gate, and behind Envoy a call carrying one is refused
-  (`task-requested`).
-- **Envoy ext_authz:** the capability limit in §2.
-- **A span splice in the kernel:** a security-relevant byte operation, now two passes, guarded by the run-time
-  postcondition and by tests.
-- **agentgateway's `mutated` path is unproven** on v1.7: the end-to-end suite is the build gate.
-- **The residuals of §2:** session-level capabilities, servers that ignore SEP-2663, and readers that fold the names
-  of open maps (`TOOLS/CALL` now passes on to a server that would fold it).
 - **A native dependency:** `google-re2`. Python's `re` backtracks, so it is not safe for operator patterns matched
   against agent-chosen strings.
 - **Exemptions trust the author's model of the tool.** A listed value the server reads differently still runs
@@ -420,7 +479,10 @@ cut. Config tests: one per load error; the floor against every pattern listed in
 - **Pending words arrive after the Approval is filed.** An agent that then retries in an exempt form leaves that
   Approval in the approvers' queue until answered or past its `answer_deadline`, counting toward the agent's
   `waiting_per_principal` cap meanwhile.
-- **Size of Revision 2:** about 250 lines of code removed and 120 added, 300 lines of tests changed, twelve docs.
+- **Names that look alike load.** A whitelist naming both `mode` and `Mode` is accepted; they are two arguments.
+
+**Size of Revision 3:** about 180 lines of code removed and 230 added, 350 lines of tests changed, one migration, two
+additive contract changes, eleven docs.
 
 ## 7. Questions, answers and what happens next
 
@@ -431,149 +493,167 @@ cut. Config tests: one per load error; the floor against every pattern listed in
 2. **Should a regex have to bound its length?** "No, allow open-ended". `*`, `+` and `{n,}` are accepted.
 3. **Should a whitelist accept an array of target names?** "Not now". Arrays are never accepted.
 4. **Also refuse `tasks/*` off the wait route, as defence in depth?** Not added; the maintainer did not object. The
-   residual of §2 is accepted.
+   2026-12-14 evidence (§2) removes the reason to.
 5. **Does "no special clients" bind ordinary rules too, and `attributes`?** Answer A: "Tools require approvals, not
    agents. We target tools, not agents, at this layer." **Taken as:** `principal` and `attributes` leave every rule,
    and gateway attributes leave the gate (§3 "Rules target tools").
 6. **Should the declaration path's keys get the look-alike fold too?** Answer B: "Signals for the approval service
    should have precise keys that the approval service can extract." **Taken as:** no folds on the call path at all;
-   open maps exact, the client capabilities rebuilt from the allowlist, NUL and lone surrogates refused across
-   `_meta`, the method look-alike check removed (§2).
+   every key exact, NUL and lone surrogates refused, the method look-alike check removed (§2). The fixed capabilities
+   allowlist first derived from it is withdrawn by answer 9.
 7. **How does field 4 leave the Check API?** Answer C, "(A)": removed from v1 now, number and name reserved, one
    release through `buf breaking` by a one-time exception, docs say a 0.x release may remove fields; no v2.
 
+### Answered, 2026-12-14 (general guidance)
+
+8. **Leave `experimental` alone, and which load checks stay?** `experimental` is left alone. The look-alike
+   argument-name check goes; the `i`-flag refusal, the shadowed-rule check, the duplicate-list refusal and the exempt
+   forms in the Pending text stay (§3).
+9. **What happens to a capability the gate does not know, and to Tasks?** "Neither, by design. It's up to the user to
+   configure", then "C. The gate is just a gate". **Taken as:** no Tasks block and no default filter; an optional
+   filter with a deny list or an allow list (§2).
+10. **May a `tools/call` carry other params fields?** "D". **Taken as:** any field passes and joins the identity and the
+    approver's view (§2). An exempted call carrying one asks for approval, since an exemption is an explicit whitelist
+    (guidance, 2026-12-11) and cannot name it (§3).
+11. **A configured filter on a gateway that cannot rewrite?** "A or C". **Taken as:** either is acceptable; A is built,
+    because C would still need A for Check API callers, which say only per call whether they can replace params (§2
+    "Capability, not a rule").
+12. **Record editing the advertised capabilities as considered, not built?** "yes" (§2 "Alternatives").
+
 ### Next
 
-The implementer makes §9 "Revision 2" on this branch; it ships with slices A and B as one minor release.
+The implementer makes §9 "Revision 3" on this branch; everything ships as one minor release.
 
 ## 8. Review answers
 
-Two reviews of the first revision and reviews of the built slices, 2026-12-11. Every P0 and P1 was answered in the
-text. The answers that still shape the design:
+The findings of the reviews so far that still shape the design:
 
 | Finding | Answer |
 |---|---|
-| Floor missed `.+`; "one per ASCII class" undefined | §3 floor: newline-free printable probes, listed exactly |
-| List form left a declaration standing | §2: every exact occurrence cut, both forms |
-| Fold variants of the declaration path | Superseded by answer B: the capabilities object is rebuilt from the allowlist (§2) |
-| No run-time check of the forwarded bytes | §2 postcondition, in the kernel beside the cut |
-| Where the rule lives; which bytes Approvals gets | §2 split by enforcing code; `CallRef` carries the cut bytes |
-| Claim wider than the code (`initialize`) | §2 scoped to per-request declarations; residual stated |
-| Regex flavour gaps | §3: `i` flag refused, `fullmatch`, `str` patterns, `re2.error` test |
 | Pending words had no path; a filed Approval | §3 `Pending.exemptions`; §6 cost |
-| System decision reversed silently | §2 "Reopened"; §5 |
-| Provable shadowing | §3 load error; §6 cost |
-| A NUL or lone surrogate reads as the real key to some servers | Refused anywhere in `_meta` (§2), replacing the declaration-path-only check |
-| `optional` coerced by pydantic | `StrictBool` (§9 erratum) |
 | Pending words could break backtick quoting | Every name, value and pattern a JSON string literal (§3) |
-| A look-alike of the Tasks id passed uncut | Superseded by answer B: ids are exact; a look-alike is another extension (§2 residual) |
+| Tasks follow-ups start no new work, so Tasks are no approval bypass | Confirmed against both revisions (§2 "Evidence"); the block is withdrawn |
+| The contract exception ignored every message deletion in `check.proto` | §9 step 8: exactly two failures, compared as text |
 
 ## 9. Slices
 
-Slices A (the Tasks rule) and B (argument whitelists) are built on this branch. Revision 2 is one slice after them.
-The interfaces below are the state after Revision 2; an implementer who needs a change returns it as a question.
+The argument exemptions (slice B) and the tool-only rules (Revision 2) are built and stay. The Tasks rule (slice A) and
+the capabilities allowlist (Revision 2, steps 1 and 9) are built and are taken out by Revision 3. The interfaces below
+are the state after Revision 3; an implementer who needs a change returns it as a question.
 
-### Interfaces after Revision 2
+### Interfaces after Revision 3
 
 ```python
 # kernel/calls.py
-CLIENT_CAPABILITIES: Final = frozenset({"elicitation", "experimental", "extensions", "roots", "sampling"})
+class RejectReason(StrEnum):
+    MALFORMED = "malformed"
+    TOO_LARGE = "too-large"
+
+
+@dataclass(frozen=True, slots=True)
+class CallIdentity:
+    principal: Principal
+    server: ServerName
+    tool: ToolName
+    arguments_json: bytes  # b"" when absent
+    other_params_json: bytes  # the other top-level members as one JSON object, their bytes as sent; b"" when none
 
 
 @dataclass(frozen=True, slots=True)
 class ParsedCall:
     identity: CallIdentity
     arguments: Mapping[str, object]
-    forward_params: bytes | None  # the params with the client capabilities rebuilt; None when nothing was cut
+    other_params: Mapping[str, object]  # parsed, read-only; empty when none
 
 
-def parse_call(principal: Principal, server: ServerName, params: bytes) -> ParsedCall | CallRejected: ...
+# kernel/capabilities.py: pure; imports kernel.json_text (the span walker, moved out of calls.py)
+@dataclass(frozen=True, slots=True)
+class NameFilter:
+    names: frozenset[str]
+    allow: bool  # True: keep only these names; False: keep every name but these
 
 
-# declares_tasks(meta) is unchanged: exact keys, its one reader the wait server.
+@dataclass(frozen=True, slots=True)
+class CapabilityFilter:
+    capabilities: NameFilter | None
+    extensions: NameFilter | None
+
+
+@dataclass(frozen=True, slots=True)
+class CutNames:
+    capabilities: tuple[str, ...]  # each once, in the order sent
+    extensions: tuple[str, ...]  # a list element that is not a string: its JSON text
+
+
+@dataclass(frozen=True, slots=True)
+class Filtered:
+    params: bytes
+    cut: CutNames
+
+
+class FilterFailed(Exception):
+    """The cut broke its postcondition: the gate's own fault."""
+
+
+def filter_params(params: bytes, rule: CapabilityFilter) -> Filtered | None:
+    """`params` (already accepted by parse_call) with what `rule` does not keep cut out; None when nothing is cut."""
 
 
 # gate/core/ports.py
 @dataclass(frozen=True, slots=True)
-class GatewayContext:
-    principal: Principal
-    server: ServerName
-    deadline: timedelta | None
-    replaces_params: bool  # ext_mcp True, ext_authz False, Check API the request's field
-
-
-@dataclass(frozen=True, slots=True)
 class PolicyInput:
     server: ServerName
     tool: ToolName
-    arguments: Mapping[str, object]  # parsed, read-only
+    arguments: Mapping[str, object]
+    other_params: Mapping[str, object]
 
 
+# gate/core/check.py (CheckCore takes `capability_filter: CapabilityFilter | None`)
 @dataclass(frozen=True, slots=True)
-class Require:
-    requirement: RequirementName
-    exemptions: tuple[Whitelist, ...] = ()
+class CapabilitiesRefused:
+    """The operator's filter cuts these, and this gateway cannot forward edited params."""
+
+    cut: CutNames
 
 
-# gate/core/check.py
-@dataclass(frozen=True, slots=True)
-class Pass:
-    attested: Principal | None = None
-    params: bytes | None = None  # forward these in place of the received params; never set with `attested`
-
-
-@dataclass(frozen=True, slots=True)
-class Pending:
-    ticket: Ticket
-    exemptions: tuple[Whitelist, ...] = ()
-
-
-# config/views.py
-@dataclass(frozen=True, slots=True)
-class RuleView:
-    server: NameMatcher
-    tool: NameMatcher
-    require: RequirementName | None
-    exemptions: tuple[ExemptionView, ...]  # () unless `no_approval_when`
+type CheckVerdict = Pass | Pending | Refused | Rejected | CapabilitiesRefused | QueueFull | Unavailable
 
 
 # config/sections.py
-def key_fold(text: str) -> str:
-    """NFKC, casefold, NFKC again, then every character of Unicode category Cf removed."""
+class NameList(Section):  # exactly one of the two
+    allow: tuple[Text, ...] | None = None
+    deny: Annotated[tuple[Text, ...], Field(min_length=1)] | None = None
 
 
-class Rule(Section):
-    server: NameMatcherField = DEFAULT_PATTERN
-    tool: NameMatcherField = DEFAULT_PATTERN
-    require: Text
-    no_approval_when: Annotated[tuple[Exemption, ...], Field(min_length=1)] | None = None
+class ClientCapabilities(Section):
+    capabilities: NameList | None = None
+    extensions: NameList | None = None
 ```
 
-`kernel/whitelists.py`, `config/patterns.py`, `gate/policy/arguments.py`, `ExemptionView`, `NameMatcher` and the
-`Argument` and `Exemption` sections are unchanged from slice B (`optional` is `StrictBool`).
+`Gate` gains `client_capabilities: ClientCapabilities | None = None`, and `GateView` gains
+`capability_filter: CapabilityFilter | None`. `GatewayContext`, `Pass`, `Pending`, `Require`, `kernel/whitelists.py`,
+`config/patterns.py` and `gate/policy/arguments.py` are unchanged.
 
 ```proto
-message CheckRequest {
-  reserved 4;
-  reserved "gateway_attributes";
-  // The gateway's authentication of the agent, never the call body.
-  string principal = 1;
-  // The gateway's route, never the call body.
-  string server = 2;
-  // The exact JSON-RPC params bytes of the call; the gateway forwards them unchanged, except on
-  // pass_with_params, where it forwards forward_params in their place.
-  bytes params = 3;
-  // The caller can forward params other than the ones it sent (pass_with_params). Default false.
-  bool replaces_params = 5;
-}
+// calls/v1 Rejected.Reason
+REASON_TASK_REQUESTED = 2;  // no longer sent
+REASON_CAPABILITY_FILTERED = 4;  // the operator filters a declared client capability and the gateway cannot cut it
+
+// answers/v1 ApprovalDetail
+// The call's other top-level params fields, as one JSON object of their exact bytes; empty when it has none. The
+// approval covers them: show them as text beside the arguments.
+bytes other_params = 12;
 ```
 
-`CheckResponse`, `PassWithParams` and the verdicts are unchanged (8 stays reserved for the executor).
+`check.proto` keeps its shape (`reserved 4`, `replaces_params = 5`, `pass_with_params = 9`); its comments speak of the
+filter.
 
-**Load error texts** (each prefixed by its path; `R` = `gate.policy.rules[i]`):
+**Load error texts** (each prefixed by its path; `R` = `gate.policy.rules[i]`, `C` = `gate.client_capabilities`):
 
 | Path | Text |
 |---|---|
+| `C` | `name at least one of capabilities and extensions` |
+| `C.capabilities`, `C.extensions` | `give exactly one of allow and deny` / `a name is listed twice` |
 | `R.principal`, `R.attributes`, `gate.ext_mcp.attributes`, `gate.ext_authz.attributes` | `Extra inputs are not permitted` |
 | `R.no_approval_when` | `an exemption needs a rule that requires approval` |
 | `R.no_approval_when` | `the rule's server matches the wait route, which is decided before policy` |
@@ -581,70 +661,53 @@ message CheckRequest {
 | `R.no_approval_when` | `rules[k] decides every call this rule names, so its exemptions never apply`; with several, `rules[k], rules[m] decide every call …` |
 | `R.no_approval_when[j].arguments.<name>` | `give exactly one of values and regex` |
 | `R.no_approval_when[j].arguments.<name>.values` | `a value is listed twice` / `a string holds NUL` |
-| `R.no_approval_when[j].arguments` | `an argument name is empty or padded` / `'<a>' and '<b>' are the same name under the key fold` |
+| `R.no_approval_when[j].arguments` | `an argument name is empty or padded` |
 | `R.no_approval_when[j]` | `the same whitelist as no_approval_when[k]` |
 | any `…regex` | `does not compile under RE2`, `sets the i flag`, `matches anything` |
 
-**Agent words** (`wording._REJECTED`, `_REJECTED_NEXT`), `TASK_REQUESTED`: "it asks to run as a task, or carries
-client capabilities this gateway cannot remove (the Tasks extension, or a capability the protocol does not define)"
-/ "Make the call again without a `task` member, without declaring the Tasks extension, and with only the client
-capabilities the protocol defines." No new reason; `MALFORMED` words unchanged.
+**Agent words.** `CapabilitiesRefused`: the text in §2. `Pending`, `Refused` and the wait tool's `approved` say "with
+the same parameters" where they said "with the same arguments". `MALFORMED` and `TOO_LARGE` are unchanged.
 
-### Errata to the frozen text of slices A and B
+### Revision 3: the code changes
 
-- Slice B's schema showed `optional: bool = False`; it is built as `StrictBool`.
-- Slice A did not name the NUL and lone-surrogate refusal; Revision 2 widens it to all of `_meta`.
+One slice on this branch, landing green on every repo check. Commit type `feat!`.
 
-### Revision 2: the code changes
-
-One slice on this branch, landing green on every repo check. Commit type `feat!` (contract and config break).
-
-1. **Kernel, call path** (`kernel/calls.py`). Delete `kernel/folding.py` and its import. Add `CLIENT_CAPABILITIES`.
-   In `_read_call`, after `_meta` is found to be an object, `_check_strings(value)` on it (NUL or lone surrogate at
-   any depth → `malformed`). `_path_member` becomes an exact lookup (no fold, no `_check_name`). `_names_tasks`
-   becomes `isinstance(name, str) and name == TASKS_EXTENSION` (no look-alike, no `_check_name`).
-   `_cut_declarations` becomes `_rebuild_capabilities(text, meta) -> str | None`: find the capabilities member
-   exactly; if it is not an object, `None`; splice the Tasks items out of `extensions` when it is an object or a
-   list; walk the capabilities again on that text and splice out every member whose key is not in
-   `CLIENT_CAPABILITIES`; return the text when anything was cut. The postcondition (`_cut_holds`) is unchanged and
-   now covers both passes. Module and `parse_call` docstrings follow §2.
-2. **Messages** (`gate/core/messages.py`). Delete `lookalike_tools_call`; `classify_message` refuses only a
-   `notifications/*` method carrying an id; every other non-`tools/call` method is `PassOn`. Docstring follows §2.
-3. **Key fold** moves into `config/sections.py` (same body), used only by `Exemption._distinct_under_the_key_fold`.
-4. **Rules target tools.** `config/sections.py`: `Rule` loses `principal` and `attributes`; `ExtMcp.attributes`,
-   `ExtAuthz.attributes`, `ExtAuthzAttribute`, `KeyPath` and `GatewayAdapter.attributes` are deleted.
-   `config/views.py`: `RuleView` loses `principal` and `attributes`; `ExtMcpView.attributes`,
-   `ExtAuthzView.attributes` and `ExtAuthzAttributeView` are deleted. `config/checks.py`: delete
-   `_rule_attributes`, `_NO_PRINCIPAL` and the principal check in `_exemptions`; `_shadowed` takes every earlier
-   rule as a decider (no principal or attribute filter), texts unchanged.
-5. **Gateway port and policy.** `GatewayContext.attributes` and `PolicyInput.attributes` and `.principal` are
-   deleted; `CheckCore.check` builds `PolicyInput(context.server, parsed.identity.tool, parsed.arguments)`.
-   `gate/policy/rules_file.py`: delete `MissingAttribute` and `_attributes_match`; a rule matches when its server
-   and tool matchers match.
-6. **Mappings.** `ext_mcp.py` and `ext_authz.py` drop `_attributes`, `_attribute` and `present`.
-   `gate/mappings/attributes.py` is renamed `gate/mappings/metadata.py` holding `struct_string` alone; the two
-   import-linter contracts in `pyproject.toml` (C10-envoy, C10-agentgateway) name the new module.
-   `check_api.py` builds `GatewayContext` without attributes.
-7. **Check API proto.** `check.proto` as above; regenerate the stubs (`scripts/generate_contract.py`), and
-   `buf format` and `buf lint` stay clean.
-8. **The one-time `buf breaking` exception** (`.github/workflows/ci.yml`, the "buf breaking against the latest
-   release tag" step). When `$latest` is `v0.8.1`, run `buf breaking` with an inline `--config` that keeps the
-   module and `FILE`, adds `FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED` and `FIELD_NO_DELETE_UNLESS_NAME_RESERVED`,
-   and ignores only `FIELD_NO_DELETE` for `proto/tool_approvals/contract/check/v1/check.proto`; otherwise run it as
-   today. A comment names this record. `buf.yaml` is unchanged. Verify locally: without the exception the branch
-   fails on field 4; with it, it passes; with the `reserved` lines removed it fails again. Open a repository issue
-   to delete the branch after the release.
-9. **Wording.** `TASK_REQUESTED` words as above.
-10. **Tests.** `tests/kernel/test_folding.py` deleted; its key-fold cases move to `tests/config`. `test_calls.py`:
-    fold-variant and look-alike cases become the §4 rows (pass unchanged, or member cut); NUL and lone-surrogate
-    cases across `_meta`; allowlist cases; the fuzz draws capability names from the allowlist and arbitrary text
-    and drops the look-alike filter. `tests/gate/cases.py`: §4 rows. `test_messages.py` and `test_ext_authz.py`:
-    look-alike methods pass on. `test_policy.py`: principal and attribute matching and `MissingAttribute` cases
-    deleted. `harness.py`, `test_core.py`, `test_ext_mcp.py`, `test_ext_authz.py`, `test_check_api.py`,
-    `test_golden.py`: no attributes. `tests/conformance`: case 12 and `attributes_of` deleted, and the gateways'
-    test configs drop attribute mappings. `tests/serving/test_http.py`: a body with `gatewayAttributes` is 400.
-    `tests/config/refusals.yaml` and its base config: rules without `principal` and `attributes`; the
-    attribute-mapping cases deleted; the exempting-principal cases become one case each for `principal` and
-    `attributes` on a rule (`Extra inputs are not permitted`) and one for `gate.ext_mcp.attributes`; the shadowing
-    case drops its principal-list variant.
-11. **Docs:** §5.
+1. **JSON walker.** Move the decoder, `_check_depth`, `_items`, `_members`, `_member`, `_Item` and `_Range` from
+   `kernel/calls.py` to `kernel/json_text.py`, with public names, unchanged.
+2. **`kernel/calls.py`.** Delete `ALLOWED_PARAMS_KEYS`, `CLIENT_CAPABILITIES`, `TASKS_PREFIX`, `_TASK_PARAMS_KEY`,
+   `RejectReason.TASK_REQUESTED`, `ParsedCall.forward_params`, `_rebuild_capabilities`, `_capabilities`, `_names_tasks`,
+   `_not_a_client_capability`, `_cut_holds` and `_Reading`. `parse_call` checks the strings of every member and builds
+   `other_params_json`; `_put_identity` hashes five fields. `declares_tasks` stays, for the wait server alone.
+3. **`kernel/capabilities.py`.** As above, taking over `_splice` and `_cut`.
+4. **Gate core.** `check.py`: `_considered` parses, then filters. A cut with `replaces_params` false is
+   `CapabilitiesRefused`, before policy; `FilterFailed` is `Unavailable`, logged. The `CallRef` always carries the
+   received params; a Pass names the filtered ones. `wording.py` as above. `messages.py`: docstring only.
+5. **Mappings.** `errors.py`: `CapabilitiesRefused` joins `Refusal` as `PERMISSION_DENIED_CODE`, named `rejected`.
+   `check_api.py` answers it `rejected` with the new reason. Comments in `ext_mcp.py` and `ext_authz.py`.
+6. **Policy.** `rules_file.py`: a rule's exemptions are considered only when `other_params` is empty.
+7. **Approvals.** `app/requests.py`: the `forward_params` refusal goes. Migration `0004` (phase `expand`) adds
+   `other_params_json` with `server_default` empty and no new CHECK; `tables.py` and the `mapping.py` composite follow.
+   `claim` compares digests (§2). `contract_mapping`: `review_response` fills `other_params`; the reject-reason table
+   loses `TASK_REQUESTED`, so that value from an older peer is an unknown reply and fails closed. Desk: the two blocks,
+   only when there are other params.
+8. **The one-time `buf breaking` exception** (`ci.yml`). When `$latest` is `v0.8.1`, two runs against that tag, both
+   required. (a) With an inline config using only `FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED` and
+   `FIELD_NO_DELETE_UNLESS_NAME_RESERVED`: passes. (b) Plain `buf breaking --error-format=json`, with no ignore: its
+   lines, reduced to path, type and message and sorted, equal exactly these two:
+   `FIELD_NO_DELETE`, `Previously present field "4" with name "gateway_attributes" on message "CheckRequest" was
+   deleted.` and `MESSAGE_NO_DELETE`, `Previously present message "CheckRequest.GatewayAttributesEntry" was deleted
+   from file.`, both in `proto/tool_approvals/contract/check/v1/check.proto`. Anything else, no output included,
+   fails. Otherwise the step runs plain `buf breaking`, as before. `buf.yaml` is unchanged.
+9. **Config.** The two sections, their checks and the view. Delete `key_fold`, `_FORMAT` and
+   `_distinct_under_the_key_fold`.
+10. **Contracts.** `calls.proto`, `answers.proto`, the comments of `check.proto`; regenerate the stubs.
+11. **Tests.** The cases of §4. Delete `tests/config/test_key_fold.py` and its refusal case; add that `mode` and `MODE`
+    load together, and one refusal per new load error. Kernel: the Tasks and allowlist cases become filter cases in
+    `tests/kernel/test_capabilities.py`. Approvals: the migration on a populated table, a round trip of other params, a
+    claim whose answer holds another digest (Expired, not spent). Desk: hostile other params render as escaped text.
+    Conformance: case 6 becomes "a declaration reaches the tool"; a new case filters a made-up extension id
+    (`io.example/filtered`) on the shared stack; another carries other params through every gateway that forwards them
+    (agentgateway v1.7.0 drops a 2025-11-25 `task` before its hook, so there use `2026-07-28` fields).
+12. **The exception itself**, by hand: the branch passes; with the `reserved` lines removed it fails; with any other
+    message or field of `check.proto` deleted it fails.
+13. **Docs:** §5.
