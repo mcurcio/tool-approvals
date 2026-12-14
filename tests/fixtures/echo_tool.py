@@ -27,7 +27,7 @@ class Received:
     tool: str  # "" when the kernel would not parse the params (then arguments_json holds the params whole)
     arguments_json: bytes  # the exact bytes of `arguments` as received
     headers: Mapping[str, str]  # lower-case names; repeated headers joined with ", "
-    declares_tasks: bool  # the params reached the tool still declaring Tasks (the kernel would cut something)
+    params: bytes  # the whole params as received
 
 
 class EchoTool:
@@ -49,7 +49,7 @@ class EchoTool:
                     tool=entry["tool"],
                     arguments_json=base64.b64decode(entry["arguments_json"]),
                     headers=entry["headers"],
-                    declares_tasks=entry["declares_tasks"],
+                    params=base64.b64decode(entry["params"]),
                 )
             )
         return calls
@@ -71,16 +71,15 @@ def _serve(port: int, records: Path) -> None:
     def record(server: str, params: bytes, headers: Mapping[str, str]) -> tuple[str, bytes]:
         parsed = parse_call(Principal("echo"), ServerName(server), params)
         if isinstance(parsed, CallRejected):
-            tool, arguments_json, declares = "", params, False
+            tool, arguments_json = "", params
         else:
             tool, arguments_json = parsed.identity.tool, parsed.identity.arguments_json
-            declares = parsed.forward_params is not None
         entry = {
             "server": server,
             "tool": tool,
             "arguments_json": base64.b64encode(arguments_json).decode(),
             "headers": dict(headers),
-            "declares_tasks": declares,
+            "params": base64.b64encode(params).decode(),
         }
         with record_file.open("a") as out:
             out.write(json.dumps(entry) + "\n")

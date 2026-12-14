@@ -39,6 +39,7 @@ class PolicyInput:
     server: ServerName
     tool: ToolName
     arguments: Mapping[str, object]  # parsed, read-only
+    other_params: Mapping[str, object]  # the params' other top-level members, parsed, read-only; empty when none
 
 
 @dataclass(frozen=True, slots=True)

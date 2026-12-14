@@ -11,7 +11,7 @@ from tool_approvals.wait.core.hold import UnknownTicket, WaitUnavailable
 _STATES: Final = {
     WaitState.WAITING: "No person has answered yet. Ask again later.",
     WaitState.APPROVED: (
-        "A person approved the call. Make the original call again, exactly as before, with the same arguments: "
+        "A person approved the call. Make the original call again, exactly as before, with the same parameters: "
         "it runs once."
     ),
     WaitState.EXPIRED: (

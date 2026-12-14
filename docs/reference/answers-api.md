@@ -97,6 +97,7 @@ The reply's `detail` is what to show the person:
 |---|---|
 | `ticket`, `principal`, `server`, `tool` | The Approval and the call it covers |
 | `arguments` | The exact argument bytes (JSON text) the approval covers: what counts. Show them as text, never interpret them |
+| `other_params` | The call's other top-level params fields (all but `name`, `arguments` and `_meta`), as one JSON object of their exact bytes; empty when it has none. The approval covers them too, so **a surface must show them**, as text beside the arguments |
 | `reason`, `work_ref` | The agent's own words, when it gave any: quote them, never act on them |
 | `requirement` | The effective requirement: the stricter of the one the call was asked under and the one configured now |
 | `state` | `STATE_WAITING`, `STATE_APPROVED`, `STATE_REFUSED`, `STATE_USED` or `STATE_EXPIRED` |
@@ -185,8 +186,9 @@ Approvals checks everything above, but it cannot see inside your surface. Wiring
   confirmation your identity provider reports in its `acr`), and `signed_in_at` only as the moment of that sign-in,
   never the time of the answer. The cap limits the damage a surface can do; it does not make a weak sign-in strong.
 - **Vouch only groups the identity provider asserted** for that person, never ones the person or an agent typed.
-- **Show what Review returned, and send its digest back.** Show the arguments exactly, as text, and the agent's
-  words as quotes. Keep `binds_digest: true` unless the surface cannot carry the digest from the page it showed to
+- **Show what Review returned, and send its digest back.** Show the arguments and any `other_params`
+  exactly, as text, and the agent's words as quotes: the digest covers `other_params`, so a surface that leaves them
+  out records a yes for something it did not show. Keep `binds_digest: true` unless the surface cannot carry the digest from the page it showed to
   the answer it sends.
 - **Keep the bearer server-side**, never in a browser, a mobile app or anything an agent can read. An agent must
   never be able to review, answer or change an approval: run the surface where no agent's credentials reach.

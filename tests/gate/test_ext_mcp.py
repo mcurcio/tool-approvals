@@ -53,10 +53,10 @@ async def test_a_principal_that_is_not_a_non_empty_string_is_refused(gate: Gate,
     _assert_misconfigured(await ext_mcp(gate, mcp_request(FREE, principal=principal)))
 
 
-# The policy's default would require a yes for any tool, and a `task` member is rejected on any other route: the
+# The policy's default would require a yes for any tool, and malformed params are rejected on any other route: the
 # wait route is never parsed or sent to policy (CheckCore.check).
 @pytest.mark.parametrize(
-    "params", [b'{"name":"approval_wait","arguments":{}}', b'{"name":"approval_wait","arguments":{},"task":{}}']
+    "params", [b'{"name":"approval_wait","arguments":{}}', b'{"name":"approval_wait","arguments":1}']
 )
 async def test_the_wait_route_passes_with_the_attested_principal_and_no_policy(gate: Gate, params: bytes) -> None:
     # mcp_request carries a client's forged principal header; the set replaces it.

@@ -46,10 +46,10 @@ message CheckRequest {
   approval covers these bytes. In proto3 JSON, `bytes` are base64.
 - **`replaces_params`** says the caller can forward params other than the ones it sent. Set it only if, on
   `pass_with_params`, the caller forwards `forward_params` **in place of** the `params` span of the JSON-RPC body:
-  forwarding the original body instead would hand the server the client capabilities the gate cut out, failing
-  open. Left false (the default), a `tools/call` whose client capabilities need a cut (the Tasks extension, or a
-  capability the protocol does not define) is `rejected` (`REASON_TASK_REQUESTED`), so a client that declares Tasks
-  on every call reaches only the wait tool ([the Tasks rule](wait.md#mcp-tasks)).
+  forwarding the original body instead would hand the server what the operator's capability filter cut out, failing
+  open. Left false (the default), a `tools/call` declaring something the filter does not let through is `rejected`
+  (`REASON_CAPABILITY_FILTERED`). With no filter configured the field changes nothing
+  ([the capability filter](configuration.md#the-capability-filter-client_capabilities)).
 - **Which messages to ask about:** a `tools/call` only, with or without an `id`. Forward every other well-formed
   JSON-RPC message unasked (any other method, `tasks/*` included, notifications, and the client's responses to the
   server; on the wait route, with the principal header set: [the wait](#the-wait-through-your-gateway)), and refuse a body that is not one JSON-RPC request or response (a batch, duplicate keys, trailing data)
@@ -58,7 +58,7 @@ message CheckRequest {
   is the rule the gate's own adapters apply
   ([Envoy](envoy.md#which-requests-pass), [agentgateway](agentgateway.md)), so it holds behind every gateway.
 - **Field 4** (`gateway_attributes`) is removed and reserved: policy targets tools, never agents, and reads only
-  the server, the tool and the arguments. A JSON body that still sends `gatewayAttributes` is HTTP 400 (an unknown
+  the server, the tool, the arguments and the other params. A JSON body that still sends `gatewayAttributes` is HTTP 400 (an unknown
   field).
 - **The deadline:** over gRPC, the call's own deadline bounds the check: it finishes 250 ms before it (or within
   `gate.check_budget`, if that is sooner), and a deadline with less than 250 ms left answers `unavailable` at
@@ -97,10 +97,10 @@ message PassWithParams {
 | Verdict | Meaning | The gateway |
 |---|---|---|
 | `pass` | No approval needed, or this exact call's yes was just spent, or the call is on the wait route (`server` is `wait_route.server`) | Forwards the call unchanged |
-| `pass_with_params` | As `pass`, for a call whose client capabilities needed a cut: `forward_params` are its params with the client capabilities rebuilt. Sent only to a request that set `replaces_params` | Forwards the call with `forward_params` in place of the params span |
+| `pass_with_params` | As `pass`, for a call the operator's capability filter cut something out of: `forward_params` are its params less what was cut. Sent only to a request that set `replaces_params` | Forwards the call with `forward_params` in place of the params span |
 | `pending` | Approval requested; `ticket` names it | Refuses the call with `agent_text` |
 | `refused` | A person said no, with an optional `comment`; the no stands until the answer deadline | Refuses with `agent_text` |
-| `rejected` | The gate will not consider the call (`REASON_MALFORMED`, `REASON_TASK_REQUESTED`, `REASON_TOO_LARGE`) | Refuses with `agent_text` |
+| `rejected` | The gate will not consider the call (`REASON_MALFORMED`, `REASON_TOO_LARGE`, `REASON_CAPABILITY_FILTERED`) | Refuses with `agent_text` |
 | `queue_full` | The principal already has `approvals.caps.waiting_per_principal` Approvals waiting | Refuses with `agent_text` |
 | `unavailable` | Policy or Approvals failed, or `gate.check_budget` passed | Refuses with `agent_text`: **fail closed** |
 
@@ -113,18 +113,20 @@ person wrote (a comment) appear in it only as a quoted JSON string. Replies, as 
 ```json
 {"pass": {}}
 {"passWithParams": {"forwardParams": "eyJuYW1lIjoiZGVwbG95IiwiX21ldGEiOnsiaW8ubW9kZWxjb250ZXh0cHJvdG9jb2wvY2xpZW50Q2FwYWJpbGl0aWVzIjp7ImV4dGVuc2lvbnMiOnt9fX19"}}
-{"pending": {"ticket": "q9Xz3vT2kLmN8pR4sW6yA1bC"}, "agentText": "This call needs a person's approval before it can run. Call the tool \"approvals-wait_approval_wait\" with the ticket \"q9Xz3vT2kLmN8pR4sW6yA1bC\" to wait for their answer; once it reports the call approved, make this exact call again, with the same arguments."}
-{"refused": {"comment": "Not on a Friday."}, "agentText": "A person refused this call. Their comment: \"Not on a Friday.\". Calling again with the same arguments is refused while their answer stands."}
+{"pending": {"ticket": "q9Xz3vT2kLmN8pR4sW6yA1bC"}, "agentText": "This call needs a person's approval before it can run. Call the tool \"approvals-wait_approval_wait\" with the ticket \"q9Xz3vT2kLmN8pR4sW6yA1bC\" to wait for their answer; once it reports the call approved, make this exact call again, with the same parameters."}
+{"refused": {"comment": "Not on a Friday."}, "agentText": "A person refused this call. Their comment: \"Not on a Friday.\". Calling again with the same parameters is refused while their answer stands."}
 {"rejected": {"reason": "REASON_TOO_LARGE"}, "agentText": "The gate will not consider this call: its parameters are over 16384 bytes. Calling again unchanged is refused the same way."}
 {"unavailable": {}, "agentText": "The gate cannot decide on this call right now, so it is refused. Calling again later may succeed."}
 ```
 
 ## What one approval covers
 
-An approval covers the **principal, the server, the tool name and the exact bytes of `arguments`**. `_meta` is not
+An approval covers the **principal, the server, the tool name, the exact bytes of `arguments` and the other params**:
+every other top-level field of `params` but `_meta`, its exact bytes, in the order sent (`task`, `inputResponses`,
+`requestState`, or any field the gate does not know). The approver is shown them beside the arguments. `_meta` is not
 part of it (clients put a fresh progress token there on every call). The agent repeats the call after a yes; the
-gate spends the yes (`pass`) and the call runs once. A call that differs by one argument byte needs its own
-approval. While an Approval for a call is waiting, asking again returns the same ticket; after a no, asking again
+gate spends the yes (`pass`) and the call runs once. A call that differs by one byte of its arguments or
+of its other params needs its own approval. While an Approval for a call is waiting, asking again returns the same ticket; after a no, asking again
 is refused until the answer deadline; after the Approval expires or its yes is spent, asking again opens a new one.
 
 **Known limit: what the approval does not cover.** `_meta` and the HTTP request's headers are not part of what a
@@ -132,16 +134,31 @@ person approves, and the approved call runs with whatever `_meta` and headers th
 that changes what it does on `_meta` content or on a header (beyond the gateway's own authentication) acts on
 something nobody approved; keep such inputs out of tools behind a requirement, or have your gateway fix them.
 
+**Known limits of passing every field.** The gate passes params fields it does not know, so it does not go out of date
+with the next MCP revision. What that costs:
+
+- **A server that folds key names can be misled.** The gate reads `name` exactly. Params holding both `name` and `Name`
+  pass, with `Name` among the other params; a server that matches names without regard to case could run the tool in
+  `Name`, which the policy never judged. For a gated tool the approver sees the `Name` field.
+- **Each round of a multi-round call asks again.** On `2026-07-28` a tool that needs input ends the first call, and the
+  client sends it again with `inputResponses` and `requestState`: that is another call, with its own approval.
+- **`requestState` is opaque** to the approver. It and `inputResponses` are stored with the Approval and shown to its
+  approvers, so anything sensitive in them is too.
+- **`tasks/update` can steer approved work:** it delivers input to a running, approved task, and nobody approves that
+  input.
+
 The gate rejects, before any Approval exists:
 
 | Reason | When |
 |---|---|
 | `REASON_TOO_LARGE` | `params` over 16384 bytes |
-| `REASON_TASK_REQUESTED` | A `task` member: a task's follow-up requests would escape the approved call ([MCP Tasks](wait.md#mcp-tasks)). Or, when the request did not set `replaces_params`, client capabilities that need a cut: `_meta["io.modelcontextprotocol/clientCapabilities"]` an object holding a member other than exactly `elicitation`, `experimental`, `extensions`, `roots` and `sampling` (the 2025-11-25 `tasks` capability, `Extensions`, any unknown name), or its `extensions` naming `io.modelcontextprotocol/tasks` exactly. With it set, those members and ids are cut out instead (`pass_with_params`) |
-| `REASON_MALFORMED` | Not UTF-8 JSON; not an object; a top-level key other than `name`, `arguments`, `_meta`; a duplicate key at any depth; no `name` or an empty one; `arguments` not an object; `_meta` not an object; a NUL or a lone surrogate anywhere in `_meta`, in a key or a string at any depth (a server that ends a string at a NUL would read `io.modelcontextprotocol/tasks\u0000` as the id); nesting deeper than 32; a number too large for a float; a NUL or lone surrogate in a name, key or string; an empty principal or server; a principal that cannot be an HTTP header value (a control character, or a leading or trailing space) |
+| `REASON_CAPABILITY_FILTERED` | The operator's [capability filter](configuration.md#the-capability-filter-client_capabilities) does not let through something the call declares, and the request did not set `replaces_params`. `agent_text` names what to stop declaring. With it set, those names are cut out instead (`pass_with_params`) |
+| `REASON_MALFORMED` | Not UTF-8 JSON; not an object; a duplicate key at any depth; no `name` or an empty one; `arguments` not an object; `_meta` not an object; a NUL or a lone surrogate anywhere, in a key or a string at any depth; nesting deeper than 32; a number too large for a float; an empty principal or server; a principal that cannot be an HTTP header value (a control character, or a leading or trailing space) |
+
+`REASON_TASK_REQUESTED` is no longer sent; its number stays taken.
 
 Keys are compared exactly, after JSON unescaping, and never folded: `Extensions` or `io.modelcontextprotocol/Tasks`
-is another key or id, cut or passed by the rules above, never refused for resembling the real one.
+is another name, never refused or cut for resembling the real one.
 
 ## The wait, through your gateway
 

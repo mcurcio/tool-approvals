@@ -74,11 +74,20 @@ jobs:
             exit 0
           fi
           # One-time exception (docs/design/core-tasks-exemptions.md §9): the release after v0.8.1 removes Check API
-          # field 4 (gateway_attributes), its number and name reserved. Only that file's deletions are let through,
-          # and only when the number and name are reserved; the map field's entry message goes with it. The branch
-          # never runs once a later tag exists, and is then deleted.
+          # field 4 (gateway_attributes), its number and name reserved, and nothing else. (a) The number and the name
+          # are reserved. (b) The default rules, with nothing ignored, find exactly that deletion and the map field's
+          # entry message going with it. Once a later tag exists this branch never runs: delete it then.
           if [ "$latest" = "v0.8.1" ]; then
-            npx --no-install buf breaking --against ".git#tag=$latest" --config '{"version":"v2","modules":[{"path":"proto"}],"breaking":{"use":["FILE","FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED","FIELD_NO_DELETE_UNLESS_NAME_RESERVED"],"ignore_only":{"FIELD_NO_DELETE":["proto/tool_approvals/contract/check/v1/check.proto"],"MESSAGE_NO_DELETE":["proto/tool_approvals/contract/check/v1/check.proto"]}}}'
+            npx --no-install buf breaking --against ".git#tag=$latest" --config '{"version":"v2","modules":[{"path":"proto"}],"breaking":{"use":["FIELD_NO_DELETE_UNLESS_NUMBER_RESERVED","FIELD_NO_DELETE_UNLESS_NAME_RESERVED"]}}'
+            file=proto/tool_approvals/contract/check/v1/check.proto
+            {
+              printf '%s FIELD_NO_DELETE %s\n' "$file" 'Previously present field "4" with name "gateway_attributes" on message "CheckRequest" was deleted.'
+              printf '%s MESSAGE_NO_DELETE %s\n' "$file" 'Previously present message "CheckRequest.GatewayAttributesEntry" was deleted from file.'
+            } > "$RUNNER_TEMP/allowed"
+            # It exits non-zero on the two findings; diff judges what it found, and finding nothing differs too.
+            npx --no-install buf breaking --against ".git#tag=$latest" --error-format=json > "$RUNNER_TEMP/found.json" || true
+            jq -r '"\(.path) \(.type) \(.message)"' "$RUNNER_TEMP/found.json" | LC_ALL=C sort > "$RUNNER_TEMP/found"
+            diff "$RUNNER_TEMP/allowed" "$RUNNER_TEMP/found"
             exit 0
           fi
           npx --no-install buf breaking --against ".git#tag=$latest"

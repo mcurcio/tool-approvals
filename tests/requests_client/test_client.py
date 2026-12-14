@@ -17,7 +17,7 @@ from tool_approvals.auth.registry import issue_bearer
 from tool_approvals.config.views import ListenerView, RequestsClientView, TlsView
 from tool_approvals.contract.calls.v1 import calls_pb2
 from tool_approvals.contract.requests.v1 import requests_pb2, requests_pb2_grpc
-from tool_approvals.contract_mapping.requests import wait_report
+from tool_approvals.contract_mapping.requests import UnknownReply, request_result, wait_report
 from tool_approvals.kernel.calls import RejectReason
 from tool_approvals.kernel.names import Principal, RequirementName, ServerName, Ticket, WaitId
 from tool_approvals.kernel.requests import (
@@ -243,6 +243,15 @@ async def test_nothing_listening_is_unavailable(tls: TlsFiles, bearer: str) -> N
             await anext(client.await_outcome(WAIT, AGENT))
     finally:
         await client.close()
+
+
+@pytest.mark.parametrize(
+    "reason", [calls_pb2.Rejected.REASON_TASK_REQUESTED, calls_pb2.Rejected.REASON_CAPABILITY_FILTERED]
+)
+def test_a_reason_approvals_never_sends_is_an_unknown_reply(reason: calls_pb2.Rejected.Reason.ValueType) -> None:
+    """Only an Approvals from before this one refuses a task, and only the gate filters capabilities."""
+    with pytest.raises(UnknownReply):
+        request_result(requests_pb2.RequestResponse(rejected=calls_pb2.Rejected(reason=reason)))
 
 
 class _Unreadable(requests_pb2_grpc.ApprovalRequestsServiceServicer):

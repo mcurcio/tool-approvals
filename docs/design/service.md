@@ -131,7 +131,7 @@ interface ApprovalRequests {
 interface CallRef {
   principal: string;   // from the gateway's authentication
   server: string;      // from the gateway's route
-  params: Uint8Array;  // the exact bytes the gateway forwards; gate and Approvals parse them with one library
+  params: Uint8Array;  // the bytes the gateway received; gate and Approvals parse them with one library
 }
 type WaitStatus =
   | "waiting" | "approved" | "refused" | "expired"
@@ -179,8 +179,10 @@ principal on every message of the wait route, not only on `tools/call` (the wait
 writes it. Cost: one more field on `AwaitOutcome`, and one gateway setting on agentgateway that the conformance
 suite proves.
 
-**What the shown digest covers:** principal, server, tool, the argument bytes, the agent's words and the
-requirement. Words are fixed once given (the first words win), so a review is never invalidated by later words.
+**What the shown digest covers:** principal, server, tool, the argument bytes, the other params, the agent's
+words and the requirement. Words are fixed once given (the first words win), so a review is never invalidated by later
+words. A claim also compares the digest the answer was given to with the Approval's own, and ends the Approval Expired
+when they differ, so a yes counts only for what was shown.
 
 ## State, retention, upgrades
 

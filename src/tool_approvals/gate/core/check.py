@@ -6,7 +6,8 @@ from datetime import timedelta
 from typing import Final, Protocol, assert_never
 
 from tool_approvals.gate.core.ports import GateRequests, GatewayContext, NoApproval, Policy, PolicyInput, Require
-from tool_approvals.kernel.calls import CallRejected, ParsedCall, RejectReason, parse_call
+from tool_approvals.kernel.calls import CallRejected, ParsedCall, parse_call
+from tool_approvals.kernel.capabilities import CapabilityFilter, CutNames, FilterFailed, filter_params
 from tool_approvals.kernel.names import Principal, RequirementName, ServerName, Ticket, is_principal
 from tool_approvals.kernel.requests import (
     CallRef,
@@ -34,12 +35,12 @@ class Pass:
     tools/call and every message passed unchecked alike), replacing any copy the client sent, so the wait server
     knows who sends each one and binds every wait to its opener; None on every other route, where the adapter
     removes that header so no tool sees one a client sent. `params`: the params to forward in place of the received
-    ones (a call whose Tasks declaration was cut out, `kernel.calls.ParsedCall.forward_params`), only ever given
-    to a gateway that can replace params; an adapter that cannot forward them refuses the call (Unavailable)."""
+    ones (a call the operator's capability filter cut, `kernel.capabilities.filter_params`), only ever given to a
+    gateway that can replace params; an adapter that cannot forward them refuses the call (Unavailable)."""
 
     attested: Principal | None = None
     params: bytes | None = None  # forward these in place of the received params; None: as received.
-    # Never set together with `attested` (the wait route is never cut).
+    # Never set together with `attested` (the wait route is never filtered).
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +57,14 @@ class Unavailable:
     """The gate cannot decide now (Approvals or policy failed, or the budget passed): refuse, fail closed."""
 
 
-type CheckVerdict = Pass | Pending | Refused | Rejected | QueueFull | Unavailable
+@dataclass(frozen=True, slots=True)
+class CapabilitiesRefused:
+    """The operator's filter cuts these, and this gateway cannot forward edited params."""
+
+    cut: CutNames
+
+
+type CheckVerdict = Pass | Pending | Refused | Rejected | CapabilitiesRefused | QueueFull | Unavailable
 
 
 class Checker(Protocol):
@@ -71,6 +79,15 @@ class Checker(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class _Considered:
+    """A call the gate will decide on."""
+
+    parsed: ParsedCall
+    received: CallRef  # what Approvals gets: the params as the gateway received them
+    forwarded: bytes | None  # the filtered params a Pass names; None: the received ones go on
+
+
 class CheckCore:
     def __init__(  # noqa: PLR0913, PLR0917 (the core's every port and setting)
         self,
@@ -80,6 +97,7 @@ class CheckCore:
         budget: timedelta,
         timeouts: Timeouts,
         wait_server: ServerName,
+        capability_filter: CapabilityFilter | None,
     ) -> None:
         self._policy: Final = policy
         self._requests: Final = requests
@@ -87,15 +105,16 @@ class CheckCore:
         self._budget: Final = budget
         self._timeouts: Final = timeouts
         self._wait_server: Final = wait_server
+        self._capability_filter: Final = capability_filter
 
     async def check(self, context: GatewayContext, params: bytes) -> CheckVerdict:
         """The wait route first, the one rule every adapter applies: a call the gateway routed to `wait_server`,
-        with a principal, is Pass(attested=principal) at once: no parse, no policy, no Approvals (the wait server
-        reads its own calls). Any other call: parse_call refusing → Rejected. A call whose client capabilities need a
-        cut (its `forward_params` set: the Tasks extension, or a capability outside CLIENT_CAPABILITIES) through a
-        gateway that cannot replace params (`replaces_params` false) → Rejected (TASK_REQUESTED), before policy;
-        through one that can, it is decided on its identity, which the cut never touches: Approvals gets the cut
-        params, and every Pass names them (`Pass.params`). Then policy NoApproval → Pass;
+        with a principal, is Pass(attested=principal) at once: no parse, no filter, no policy, no Approvals (the wait
+        server reads its own calls). Any other call: parse_call refusing → Rejected. Then the operator's capability
+        filter, when one is configured: a call carrying something it cuts, through a gateway that cannot replace
+        params (`replaces_params` false) → CapabilitiesRefused, before policy; through one that can, it is decided on
+        its identity, which the cut never touches: Approvals gets the received params, and every Pass names the
+        filtered ones (`Pass.params`). A cut that broke its postcondition → Unavailable. Then policy NoApproval → Pass;
         policy naming a requirement outside `known`, or raising → Unavailable; else claim (Claimed → Pass), then
         request (Ticketed → Pending, carrying the policy's `Require.exemptions`). Approvals answering
         UnknownRequirement (configuration drift), RequestsUnavailable, or the limit passing → Unavailable. The
@@ -105,15 +124,15 @@ class CheckCore:
             context = replace(context, principal=Principal(""))  # no principal, which parse_call rejects
         if self._on_wait_route(context.principal, context.server):
             return Pass(attested=context.principal)
-        parsed = _considered(context, params)
-        if isinstance(parsed, Rejected):
-            return parsed
+        considered = self._considered(context, params)
+        if not isinstance(considered, _Considered):
+            return considered
         limit = self._limit(context.deadline)
         if limit <= timedelta(0):
             _log.warning("check refused: the gateway's deadline leaves no time")
             return Unavailable()
         try:
-            outcome = await self._timeouts.run(limit, lambda: self._decide(context, parsed, params))
+            outcome = await self._timeouts.run(limit, lambda: self._decide(context, considered))
         except Exception:
             # Fail closed: a policy that raised, Approvals unreachable (RequestsUnavailable), or any other fault.
             _log.warning("check refused: the gate could not decide", exc_info=True)
@@ -138,14 +157,35 @@ class CheckCore:
         """check_budget, or the gateway's deadline less REPLY_RESERVE when that is sooner."""
         return self._budget if deadline is None else min(self._budget, deadline - REPLY_RESERVE)
 
-    async def _decide(self, context: GatewayContext, parsed: ParsedCall, received: bytes) -> CheckVerdict:
-        forwarded = parsed.forward_params  # None: the received params go on as they are
-        verdict = await self._policy.decide(PolicyInput(context.server, parsed.identity.tool, parsed.arguments))
+    def _considered(self, context: GatewayContext, params: bytes) -> _Considered | CheckVerdict:
+        """The call parsed, then filtered; or why it goes no further: parse_call refusing it, something the operator's
+        filter cuts that this gateway would still forward, or a cut that failed."""
+        parsed = parse_call(context.principal, context.server, params)
+        if isinstance(parsed, CallRejected):
+            return Rejected(parsed.reason)
+        received = CallRef(context.principal, context.server, params)
+        if self._capability_filter is None:
+            return _Considered(parsed, received, None)
+        try:
+            filtered = filter_params(params, self._capability_filter)
+        except FilterFailed:
+            _log.exception("check refused: the capability filter failed")
+            return Unavailable()
+        if filtered is None:
+            return _Considered(parsed, received, None)
+        if not context.replaces_params:
+            return CapabilitiesRefused(filtered.cut)
+        return _Considered(parsed, received, filtered.params)
+
+    async def _decide(self, context: GatewayContext, call: _Considered) -> CheckVerdict:
+        parsed, ref, forwarded = call.parsed, call.received, call.forwarded
+        verdict = await self._policy.decide(
+            PolicyInput(context.server, parsed.identity.tool, parsed.arguments, parsed.other_params)
+        )
         match verdict:
             case NoApproval():
                 return Pass(params=forwarded)
             case Require(requirement, exemptions) if requirement in self._known:
-                ref = CallRef(context.principal, context.server, received if forwarded is None else forwarded)
                 return await self._claim_or_request(ref, requirement, forwarded, exemptions)
             case Require(requirement):
                 _log.warning("check refused: the policy named the unknown requirement %r", requirement)
@@ -178,17 +218,6 @@ class CheckCore:
                 return _drift(requirement)
             case _:
                 assert_never(requested)
-
-
-def _considered(context: GatewayContext, params: bytes) -> ParsedCall | Rejected:
-    """The parsed call, or why it is not considered: parse_call refusing it, or a Tasks declaration this gateway
-    cannot cut out of what it forwards (the server would see it)."""
-    parsed = parse_call(context.principal, context.server, params)
-    if isinstance(parsed, CallRejected):
-        return Rejected(parsed.reason)
-    if parsed.forward_params is not None and not context.replaces_params:
-        return Rejected(RejectReason.TASK_REQUESTED)
-    return parsed
 
 
 def _drift(requirement: RequirementName) -> Unavailable:

@@ -1,6 +1,7 @@
-"""CheckCore's fail-closed paths, its time limit and what the policy is asked, with in-process ports; the golden
-cases cover the rest through the real listeners. Each adapter hands the checker a GatewayContext holding the
-principal, the server, the gateway's deadline and whether it can replace params; policy sees the tool alone."""
+"""CheckCore's fail-closed paths, its time limit and what the policy is asked, with in-process ports; the golden cases
+cover the rest, the capability filter included, through the real listeners. Each adapter hands the checker a
+GatewayContext holding the principal, the server, the gateway's deadline and whether it can replace params; policy
+sees the tool alone."""
 
 import hashlib
 from collections.abc import Awaitable, Callable
@@ -12,7 +13,7 @@ import httpx
 import pytest
 from google.protobuf import json_format
 
-from tests.gate.cases import CUT_FREE, CUT_GATED, DECLARING_FREE, DECLARING_GATED, GATED
+from tests.gate.cases import CUT_FREE, CUT_GATED, DECLARING_FREE, DECLARING_GATED, DENY_TASKS, GATED, TASKS
 from tests.gate.expect import assert_denied, assert_ext_mcp_shows
 from tests.gate.harness import (
     PRINCIPAL,
@@ -34,13 +35,23 @@ from tool_approvals.config.views import (
     ListenerView,
     RegistryEntryView,
 )
-from tool_approvals.gate.core.check import REPLY_RESERVE, CheckCore, CheckVerdict, Pass, Pending, Unavailable
+from tool_approvals.gate.core.check import (
+    REPLY_RESERVE,
+    CapabilitiesRefused,
+    CheckCore,
+    CheckVerdict,
+    Pass,
+    Pending,
+    Unavailable,
+)
 from tool_approvals.gate.core.ports import GatewayContext, NoApproval, PolicyInput, PolicyVerdict, Require
 from tool_approvals.gate.core.wording import agent_text
 from tool_approvals.gate.mappings.check_api import CheckServicer, check_json_app
 from tool_approvals.gate.mappings.ext_authz import ExtAuthzServicer
 from tool_approvals.gate.mappings.ext_mcp import ExtMcpServicer
+from tool_approvals.kernel import capabilities
 from tool_approvals.kernel.calls import RejectReason
+from tool_approvals.kernel.capabilities import CapabilityFilter, CutNames
 from tool_approvals.kernel.methods import Method
 from tool_approvals.kernel.names import CallerName, Principal, RequirementName, ServerName, Ticket, ToolName
 from tool_approvals.kernel.requests import (
@@ -107,9 +118,20 @@ class _Limits(AsyncioTimeouts):
         return await super().run(limit, work, stop)
 
 
-def _core(policy: _Policy, requests: _Requests | None = None, timeouts: AsyncioTimeouts | None = None) -> CheckCore:
+def _core(
+    policy: _Policy,
+    requests: _Requests | None = None,
+    timeouts: AsyncioTimeouts | None = None,
+    capability_filter: CapabilityFilter | None = None,
+) -> CheckCore:
     return CheckCore(
-        policy, requests or _Requests(), frozenset({REVIEWED}), BUDGET, timeouts or AsyncioTimeouts(), ROUTE.server
+        policy,
+        requests or _Requests(),
+        frozenset({REVIEWED}),
+        BUDGET,
+        timeouts or AsyncioTimeouts(),
+        ROUTE.server,
+        capability_filter,
     )
 
 
@@ -127,9 +149,16 @@ async def test_the_policy_sees_the_tool_and_its_arguments_never_the_agent() -> N
     policy = _Policy()
     assert await _core(policy).check(_context(), GATED) == Pass()
     [asked] = policy.asked
-    assert asked == PolicyInput(SERVER, ToolName("delete_file"), asked.arguments)
+    assert asked == PolicyInput(SERVER, ToolName("delete_file"), asked.arguments, {})
     assert dict(asked.arguments) == {"path": "/srv/a.txt", "n": 1.5}
-    assert [field.name for field in fields(asked)] == ["server", "tool", "arguments"]
+    assert [field.name for field in fields(asked)] == ["server", "tool", "arguments", "other_params"]
+
+
+async def test_the_policy_sees_the_other_params() -> None:
+    policy = _Policy()
+    await _core(policy).check(_context(), b'{"name":"t","task":{"ttl":1},"_meta":{"progressToken":1}}')
+    [asked] = policy.asked
+    assert dict(asked.other_params) == {"task": {"ttl": 1}}
 
 
 async def test_a_policy_that_raises_refuses_without_asking_approvals() -> None:
@@ -151,21 +180,28 @@ async def test_any_error_from_approvals_refuses(error: Exception) -> None:
     assert requests.asked == ["claim"]
 
 
-# ---- the Tasks rule's gate half: a declaring call is decided as if it did not declare, or refused ----
+# ---- the capability filter: cut where the gateway forwards other params, refused where it cannot ----
 
 
-async def test_a_declaring_call_passes_with_the_cut_params_where_the_gateway_can_replace_them() -> None:
+@pytest.mark.parametrize("replaces_params", [True, False])
+async def test_without_a_filter_a_declaring_call_passes_as_received(replaces_params: bool) -> None:
+    core = _core(_Policy())
+    assert await core.check(_context(replaces_params=replaces_params), DECLARING_FREE) == Pass(params=None)
+
+
+async def test_a_filtered_call_passes_with_the_cut_params_where_the_gateway_can_replace_them() -> None:
     policy = _Policy()
-    verdict = await _core(policy).check(_context(replaces_params=True), DECLARING_FREE)
-    assert verdict == Pass(params=CUT_FREE)
+    core = _core(policy, capability_filter=DENY_TASKS)
+    assert await core.check(_context(replaces_params=True), DECLARING_FREE) == Pass(params=CUT_FREE)
     assert len(policy.asked) == 1
 
 
-async def test_a_declaring_call_is_refused_before_policy_where_the_gateway_cannot_replace_params() -> None:
+async def test_a_filtered_call_is_refused_before_policy_where_the_gateway_cannot_replace_params() -> None:
     policy, requests = _Policy(raises=AssertionError("asked policy")), _Requests()
-    verdict = await _core(policy, requests).check(_context(replaces_params=False), DECLARING_GATED)
-    assert verdict == Rejected(RejectReason.TASK_REQUESTED)
-    assert requests.asked == []
+    core = _core(policy, requests, capability_filter=DENY_TASKS)
+    verdict = await core.check(_context(replaces_params=False), DECLARING_GATED)
+    assert verdict == CapabilitiesRefused(CutNames((), (TASKS,)))
+    assert (policy.asked, requests.asked) == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -173,27 +209,42 @@ async def test_a_declaring_call_is_refused_before_policy_where_the_gateway_canno
     [(Claimed(), Pass(params=CUT_GATED)), (NotApproved(), Pending(Ticket("t")))],
     ids=["a yes held", "no yes yet"],
 )
-async def test_approvals_gets_the_cut_params_of_a_declaring_gated_call(claim: ClaimResult, verdict: object) -> None:
+async def test_approvals_gets_the_received_params_of_a_filtered_call(claim: ClaimResult, verdict: object) -> None:
     requests = _Requests(claim=claim)
-    core = _core(_Policy(verdict=Require(REVIEWED)), requests)
+    core = _core(_Policy(verdict=Require(REVIEWED)), requests, capability_filter=DENY_TASKS)
     assert await core.check(_context(replaces_params=True), DECLARING_GATED) == verdict
-    assert {call.params for call in requests.calls} == {CUT_GATED}
+    assert {call.params for call in requests.calls} == {DECLARING_GATED}
 
 
-async def test_a_call_declaring_nothing_passes_as_received() -> None:
-    assert await _core(_Policy()).check(_context(replaces_params=True), GATED) == Pass(params=None)
+async def test_a_call_the_filter_leaves_alone_passes_as_received() -> None:
+    core = _core(_Policy(), capability_filter=DENY_TASKS)
+    for replaces_params in (True, False):
+        assert await core.check(_context(replaces_params=replaces_params), GATED) == Pass(params=None)
 
 
 @pytest.mark.parametrize("replaces_params", [True, False])
-async def test_the_wait_route_passes_a_declaring_call_unchanged(replaces_params: bool) -> None:
+async def test_a_filter_that_fails_refuses_as_unavailable_and_logs(
+    replaces_params: bool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(capabilities, "_splice", lambda text, items, cut: text)  # cuts nothing
+    policy, requests = _Policy(raises=AssertionError("asked policy")), _Requests()
+    core = _core(policy, requests, capability_filter=DENY_TASKS)
+    assert await core.check(_context(replaces_params=replaces_params), DECLARING_FREE) == Unavailable()
+    assert (policy.asked, requests.asked) == ([], [])
+    assert "check refused: the capability filter failed" in caplog.text
+
+
+@pytest.mark.parametrize("replaces_params", [True, False])
+async def test_the_wait_route_passes_a_declaring_call_unfiltered(replaces_params: bool) -> None:
     context = _context(server=ROUTE.server, replaces_params=replaces_params)
-    assert await _core(_Policy()).check(context, DECLARING_GATED) == Pass(attested=PRINCIPAL, params=None)
+    core = _core(_Policy(), capability_filter=DENY_TASKS)
+    assert await core.check(context, DECLARING_GATED) == Pass(attested=PRINCIPAL, params=None)
 
 
 # ---- the wait route: one rule for every adapter ----
 
 
-# Params no other route would let through: a task asked for, malformed, and none at all.
+# Params no other route would let through: malformed, and none at all; and a task asked for.
 @pytest.mark.parametrize("params", [GATED, b'{"name":"approval_wait","task":{}}', b"not json", b""])
 async def test_the_wait_route_passes_with_the_attested_principal_and_asks_nothing(params: bytes) -> None:
     policy, requests, timeouts = _Policy(raises=AssertionError("asked policy")), _Requests(), _Limits()

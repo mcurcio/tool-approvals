@@ -4,15 +4,15 @@ A `tools/call` is checked (`CheckCore.check`, which passes it at once on the wai
 JSON-RPC message passes unchecked, on every route: any other request method (`tasks/*` included), a notification,
 and a client's response to a server's request. A body that is not one well-formed JSON-RPC message is refused.
 
-`tasks/*` needs no check of its own: every checked `tools/call` that asks to run as a task is refused, and one
-that declares the Tasks extension reaches its server with the declaration cut out, or is refused where the gateway
-cannot cut it (`kernel.calls.parse_call`, `CheckCore.check`). So no server sees a per-request declaration behind a
-call the gate let through, and under SEP-2663 it answers that call plainly: no task follows it. A Wait Task is read
-only by the principal that opened it, at the wait server. So on the wait route every message, passed on or
-checked, carries the attested principal (`CheckCore.unchecked`, `Pass.attested`). How each gateway meets the rule:
-agentgateway sends its hook `tools/call` alone and forwards every other method itself, its wait target writing the
-principal header on each; the Envoy adapter hands each body to `classify_message`; a Check API caller asks about the
-`tools/call` it would forward, forwards the rest itself, and sets the principal header on all of the wait route's.
+`tasks/*` needs no check of its own, because none of those messages starts work: a task comes into being only as the
+answer to a request such as `tools/call`, which the gate has already passed or a person approved. `tasks/get`,
+`tasks/result` and `tasks/list` read, `tasks/cancel` stops, and `tasks/update` delivers input a running task asked for
+(docs/design/core-tasks-exemptions.md §2). A Wait Task is read only by the principal that opened it, at the wait
+server. So on the wait route every message, passed on or checked, carries the attested principal
+(`CheckCore.unchecked`, `Pass.attested`). How each gateway meets the rule: agentgateway sends its hook `tools/call`
+alone and forwards every other method itself, its wait target writing the principal header on each; the Envoy adapter
+hands each body to `classify_message`; a Check API caller asks about the `tools/call` it would forward, forwards the
+rest itself, and sets the principal header on all of the wait route's.
 
 Method names are an open, exact namespace. Only `tools/call` exactly is checked; every other method passes on
 unchecked, `TOOLS/CALL` and `tools / call` included: signals carry precise keys, and a reader that folds method

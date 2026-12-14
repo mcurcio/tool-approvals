@@ -19,6 +19,7 @@ from tool_approvals.config.sections import (
     Approvals,
     ApprovalsClient,
     Channel,
+    ClientCapabilities,
     ClientCertCredential,
     Database,
     Exemption,
@@ -26,6 +27,7 @@ from tool_approvals.config.sections import (
     Gate,
     Level,
     Listener,
+    NameList,
     NameMatcherField,
     RegexName,
     RegistryEntry,
@@ -39,6 +41,7 @@ from tool_approvals.config.sections import (
     WebhookChannel,
     WebPushChannel,
 )
+from tool_approvals.kernel.capabilities import CapabilityFilter, NameFilter
 from tool_approvals.kernel.methods import Method
 from tool_approvals.kernel.names import CallerName, RequirementName, ServerName, SurfaceName
 from tool_approvals.kernel.requirements import AssuranceScale, Floor, Requirement, SurfaceRule
@@ -170,6 +173,7 @@ class GateView:
     ext_mcp: ExtMcpView | None
     ext_authz: ExtAuthzView | None
     policy: RulesView
+    capability_filter: CapabilityFilter | None  # None: nothing is filtered
     requirements: frozenset[RequirementName]  # the names Approvals knows; a policy naming another is refused
     wait_route: WaitRouteView
     registry: tuple[RegistryEntryView, ...]
@@ -345,10 +349,25 @@ def gate_view(cfg: "ConfigFile", env: Mapping[str, str]) -> GateView:
             ),
             default=_required(gate.policy.default),
         ),
+        capability_filter=_capability_filter(gate.client_capabilities),
         requirements=frozenset(RequirementName(name) for name in requirements),
         wait_route=_wait_route(route),
         registry=_registry(registry),
     )
+
+
+def _capability_filter(section: ClientCapabilities | None) -> CapabilityFilter | None:
+    if section is None:
+        return None
+    return CapabilityFilter(_name_filter(section.capabilities), _name_filter(section.extensions))
+
+
+def _name_filter(names: NameList | None) -> NameFilter | None:
+    if names is None:
+        return None
+    if names.allow is not None:
+        return NameFilter(frozenset(names.allow), allow=True)
+    return NameFilter(frozenset(names.deny or ()), allow=False)
 
 
 def wait_view(cfg: "ConfigFile", env: Mapping[str, str]) -> WaitView:

@@ -10,9 +10,10 @@ from starlette.middleware import Middleware
 
 from tool_approvals.auth.asgi import BearerGuard
 from tool_approvals.auth.registry import Registry
+from tool_approvals.contract.calls.v1 import calls_pb2
 from tool_approvals.contract.check.v1 import check_pb2, check_pb2_grpc
 from tool_approvals.contract_mapping.requests import refused_message, rejected_message
-from tool_approvals.gate.core.check import Checker, CheckVerdict, Pass, Pending, Unavailable
+from tool_approvals.gate.core.check import CapabilitiesRefused, Checker, CheckVerdict, Pass, Pending, Unavailable
 from tool_approvals.gate.core.ports import GatewayContext
 from tool_approvals.gate.core.wording import agent_text
 from tool_approvals.gate.mappings.grants import check_grants
@@ -65,7 +66,8 @@ class CheckServicer(check_pb2_grpc.CheckServiceServicer):
 
 
 def check_response(verdict: CheckVerdict, text: str) -> check_pb2.CheckResponse:
-    """`verdict` on the wire, with the agent's text: a pass naming params is pass_with_params."""
+    """`verdict` on the wire, with the agent's text: a pass naming params is pass_with_params, and a call the
+    capability filter refuses is rejected with a reason of its own."""
     response = check_pb2.CheckResponse(agent_text=text)
     match verdict:
         case Pass(params=bytes() as params):
@@ -78,6 +80,8 @@ def check_response(verdict: CheckVerdict, text: str) -> check_pb2.CheckResponse:
             response.refused.CopyFrom(refused_message(verdict))
         case Rejected():
             response.rejected.CopyFrom(rejected_message(verdict))
+        case CapabilitiesRefused():
+            response.rejected.reason = calls_pb2.Rejected.REASON_CAPABILITY_FILTERED
         case QueueFull():
             response.queue_full.SetInParent()
         case Unavailable():

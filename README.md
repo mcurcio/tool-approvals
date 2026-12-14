@@ -135,10 +135,10 @@ message CheckRequest {
 | Verdict | Meaning | The gateway |
 |---|---|---|
 | `pass` | No approval needed, or an approval for this exact call was just spent | Forwards the call unchanged |
-| `pass_with_params` | As `pass`, for a call whose client capabilities needed a cut (the Tasks extension, or a capability the protocol does not define), sent only where the request set `replaces_params` | Forwards the call with `forward_params`, the params with the client capabilities rebuilt |
+| `pass_with_params` | As `pass`, for a call the operator's [capability filter](docs/reference/configuration.md#the-capability-filter-client_capabilities) cut something out of; sent only where the request set `replaces_params` | Forwards the call with `forward_params` in place of its params |
 | `pending` (ticket) | Approval requested | Refuses with `agent_text`: wait on the ticket, then repeat |
 | `refused` | A person said no; the no stands until the answer deadline ends | Refuses, quoting the comment |
-| `rejected` (reason) | The call breaks the call rules: malformed, too large, or it asks to run as a Task (or carries client capabilities that need a cut where the gateway cannot replace the params) | Refuses |
+| `rejected` (reason) | The call is malformed or too large, or it declares a client capability the operator filters and the gateway cannot cut it out | Refuses |
 | `queue_full` | The caller has too many approvals waiting | Refuses |
 | `unavailable` | A dependency failed or the time budget ran out | Refuses: **fail closed** |
 
@@ -148,8 +148,8 @@ Through agentgateway a refusal reaches the agent as a failed tool result carryin
 JSON-RPC error (`-32001`, or `-32003` for `queue_full` and `unavailable`). The full contract is in
 [the Check API reference](docs/reference/check-api.md).
 
-**What is hashed is what runs.** An approval covers the caller, the server, the tool and the exact argument
-bytes. The gate must be the last processor that can change the call; one conformance suite, run through
+**What is hashed is what runs.** An approval covers the caller, the server, the tool, the exact argument
+bytes and every other top-level params field but `_meta`. The gate must be the last processor that can change the call; one conformance suite, run through
 agentgateway, Envoy and a plain Check API caller, proves the bytes the tool receives are the bytes that were
 approved.
 
@@ -216,14 +216,13 @@ The [system design](docs/design/system.md#design-rules), the
 
 A client that declares the [Tasks extension](https://modelcontextprotocol.io/seps/2663-tasks-extension) gets a
 **Wait Task** from `approval_wait` and polls `tasks/get` until the approval is decided; other clients get a held
-wait ([the wait tool](docs/reference/wait.md)). The gated call itself is not turned into a Task: behind a gateway, `tasks/*` follow-ups can skip the
-gateway's hook, so a call that asks to run as a Task is refused. A call's client capabilities are rebuilt from the
-five the protocol defines (`elicitation`, `experimental`, `extensions`, `roots`, `sampling`), with the Tasks
-extension cut out of `extensions`, where the gateway can forward replaced params (agentgateway, and a Check API
-caller that sets `replaces_params`); a call that needs such a cut is refused where it cannot (Envoy, and a Check API
-caller that does not). Neither applies to
-the wait tool's own calls. A later executor that returns the gated call as a
-Task has a reserved place in the contracts and needs no breaking change.
+wait ([the wait tool](docs/reference/wait.md)).
+
+The gate does not act on Tasks in a gated call: a declaration passes to the tool server, and a `task` field passes as
+part of what the approval covers. The server may answer a call the gate let through with a Task of its own; its
+`tasks/*` follow-ups start no new work, so the gate passes them unchecked. An operator who does not want a client
+capability or an extension to reach tool servers can filter it by name
+([`gate.client_capabilities`](docs/reference/configuration.md#the-capability-filter-client_capabilities)).
 
 ## Roadmap
 

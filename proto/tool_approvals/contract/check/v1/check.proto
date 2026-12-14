@@ -20,7 +20,8 @@ message CheckRequest {
   // The exact JSON-RPC params bytes of the call; the gateway forwards them unchanged, except on
   // pass_with_params, where it forwards forward_params in their place.
   bytes params = 3;
-  // The caller can forward params other than the ones it sent (pass_with_params). Default false.
+  // The caller can forward params other than the ones it sent (pass_with_params), so a call the operator's capability
+  // filter cuts can go on. Default false.
   bool replaces_params = 5;
 }
 
@@ -41,7 +42,8 @@ message CheckResponse {
 
 message Pass {}
 
-// Forward the call with forward_params replacing the params span; only when the request set replaces_params.
+// The operator's capability filter cut something out of the call: forward it with forward_params replacing the params
+// span. Only when the request set replaces_params; any other caller gets rejected (REASON_CAPABILITY_FILTERED).
 message PassWithParams {
   bytes forward_params = 1;
 }

@@ -520,12 +520,6 @@
     - "gate.policy.rules[3].no_approval_when[0].arguments: an argument name is empty or padded"
     - "gate.policy.rules[3].no_approval_when: Tuple should have at least 1 item"
 
-- name: two exempt argument names the same under the key fold
-  set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.no_approval_when.0.arguments.MODE: { values: [plan] } }
-  expect:
-    - "gate.policy.rules[3].no_approval_when[0].arguments: 'MODE' and 'mode' are the same name under the key fold"  # the dump sorts keys
-    - "gate.policy.rules[3].no_approval_when: Tuple should have at least 1 item"
-
 - name: an exempt argument's optional given as a string
   set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.no_approval_when.0.arguments.mode.optional: "yes" }
   expect:
@@ -577,3 +571,29 @@
 - name: an exempt argument regex that matches the empty string
   set: { gate.policy.rules.3: *exempting, gate.policy.rules.3.no_approval_when.0.arguments.mode: { regex: "(dry-run)?" } }
   expect: ["gate.policy.rules[3].no_approval_when[0].arguments.mode.regex: matches anything"]
+
+# --- gate.client_capabilities: the optional filter ---
+
+- name: a capability filter that filters nothing
+  set: { gate.client_capabilities: {} }
+  expect: ["gate.client_capabilities: name at least one of capabilities and extensions"]
+
+- name: a capability filter with neither allow nor deny
+  set: { gate.client_capabilities: { capabilities: {} } }
+  expect: ["gate.client_capabilities.capabilities: give exactly one of allow and deny"]
+
+- name: an extension filter with both allow and deny
+  set: { gate.client_capabilities: { extensions: { allow: [io.example/a], deny: [io.example/b] } } }
+  expect: ["gate.client_capabilities.extensions: give exactly one of allow and deny"]
+
+- name: a capability listed twice
+  set: { gate.client_capabilities: { capabilities: { deny: [sampling, roots, sampling] } } }
+  expect: ["gate.client_capabilities.capabilities: a name is listed twice"]
+
+- name: an extension listed twice under allow
+  set: { gate.client_capabilities: { extensions: { allow: [io.example/a, io.example/a] } } }
+  expect: ["gate.client_capabilities.extensions: a name is listed twice"]
+
+- name: an empty deny list
+  set: { gate.client_capabilities: { extensions: { deny: [] } } }
+  expect: ["gate.client_capabilities.extensions.deny: Tuple should have at least 1 item"]

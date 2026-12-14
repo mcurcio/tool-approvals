@@ -179,8 +179,8 @@ async def test_the_servicer_answers_each_row(gate: Gate, row: Row) -> None:
 
 
 async def test_the_wait_route_overwrites_a_client_principal_header_without_policy(gate: Gate) -> None:
-    # GATED would need a person's yes anywhere else, and the `task` member is rejected anywhere else.
-    for params in (GATED, b'{"name":"approval_wait","arguments":{},"task":{}}'):
+    # GATED would need a person's yes anywhere else, and malformed params are rejected anywhere else.
+    for params in (GATED, b'{"name":"approval_wait","arguments":1}'):
         request = authz_request(tools_call(params), server=ROUTE.server, headers={ROUTE.principal_header: "forged"})
         assert_allowed(await ext_authz(gate, request), attested=PRINCIPAL)
 

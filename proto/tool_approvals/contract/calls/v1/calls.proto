@@ -10,8 +10,10 @@ message Rejected {
   enum Reason {
     REASON_UNSPECIFIED = 0;
     REASON_MALFORMED = 1;
-    REASON_TASK_REQUESTED = 2;
+    REASON_TASK_REQUESTED = 2; // no longer sent
     REASON_TOO_LARGE = 3;
+    // The operator filters a declared client capability and the gateway cannot cut it.
+    REASON_CAPABILITY_FILTERED = 4;
   }
 }
 

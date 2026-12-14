@@ -34,7 +34,9 @@ class CheckRequest(_message.Message):
     pass_with_params, where it forwards forward_params in their place.
     """
     replaces_params: _builtins.bool
-    """The caller can forward params other than the ones it sent (pass_with_params). Default false."""
+    """The caller can forward params other than the ones it sent (pass_with_params), so a call the operator's capability
+    filter cuts can go on. Default false.
+    """
     def __init__(
         self,
         *,
@@ -117,7 +119,9 @@ Global___Pass: _TypeAlias = Pass  # noqa: Y015
 
 @_typing.final
 class PassWithParams(_message.Message):
-    """Forward the call with forward_params replacing the params span; only when the request set replaces_params."""
+    """The operator's capability filter cut something out of the call: forward it with forward_params replacing the params
+    span. Only when the request set replaces_params; any other caller gets rejected (REASON_CAPABILITY_FILTERED).
+    """
 
     DESCRIPTOR: _descriptor.Descriptor
 

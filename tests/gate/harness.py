@@ -39,6 +39,7 @@ from tool_approvals.config.views import (
 from tool_approvals.contract.agentgateway import ext_mcp_pb2, ext_mcp_pb2_grpc
 from tool_approvals.contract.check.v1 import check_pb2, check_pb2_grpc
 from tool_approvals.gate.main import serve
+from tool_approvals.kernel.capabilities import CapabilityFilter
 from tool_approvals.kernel.methods import Method
 from tool_approvals.kernel.names import CallerName, Principal, RequirementName, ServerName
 
@@ -129,7 +130,13 @@ def _listener(tls: TlsFiles) -> ListenerView:
     return ListenerView("localhost", free_port(), TlsView(tls.cert, tls.key, None))
 
 
-def gate_view(approvals: Any, tls: TlsFiles, budget: timedelta, entries: Sequence[RegistryEntryView]) -> GateView:
+def gate_view(
+    approvals: Any,
+    tls: TlsFiles,
+    budget: timedelta,
+    entries: Sequence[RegistryEntryView],
+    capability_filter: CapabilityFilter | None = None,
+) -> GateView:
     return GateView(
         health=_listener(tls),
         drain=timedelta(0),
@@ -150,6 +157,7 @@ def gate_view(approvals: Any, tls: TlsFiles, budget: timedelta, entries: Sequenc
             exposed_wait_tool=WAIT_TOOL,
         ),
         policy=POLICY,
+        capability_filter=capability_filter,
         requirements=frozenset({REVIEWED}),
         wait_route=ROUTE,
         registry=tuple(entries),
@@ -161,12 +169,17 @@ def _entry(name: str, bearer: str, grants: frozenset[Method]) -> RegistryEntryVi
 
 
 @asynccontextmanager
-async def running_gate(script: Script, tls: TlsFiles, budget: timedelta = timedelta(seconds=5)) -> AsyncIterator[Gate]:
+async def running_gate(
+    script: Script,
+    tls: TlsFiles,
+    budget: timedelta = timedelta(seconds=5),
+    capability_filter: CapabilityFilter | None = None,
+) -> AsyncIterator[Gate]:
     """The gate's composition root serving every mapping until the block ends, over `script` as Approvals."""
     hook, ungranted = issue_bearer()[0], issue_bearer()[0]
     entries = [_entry("gateway-hook", hook, frozenset({Method.CHECK})), _entry("no-check", ungranted, frozenset())]
     async with scripted_requests(script, tls, issue_bearer()[0]) as approvals:
-        view = gate_view(approvals, tls, budget, entries)
+        view = gate_view(approvals, tls, budget, entries, capability_filter)
         stop = asyncio.Event()
         serving = asyncio.create_task(serve(view, stop))
         gate = Gate(script, tls, hook, ungranted, view)

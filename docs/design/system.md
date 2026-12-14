@@ -41,7 +41,7 @@ failure); the [module design](module.md) goes one further (packages, import rule
 
 | Term | Meaning |
 |---|---|
-| Call | One MCP `tools/call`: principal, server, tool and the exact argument bytes |
+| Call | One MCP `tools/call`: principal, server, tool, the exact argument bytes and the other params (every other top-level params field but `_meta`) |
 | Principal | The agent's identity as the gateway authenticated it |
 | Approval | One request for a person's yes or no on one exact call |
 | Ticket | The unguessable handle of an Approval that the agent is given |
@@ -87,18 +87,18 @@ answer counts.
 ## Domain model
 
 - **Call identity** is computed over the exact parameter bytes the gateway forwards: principal, server, tool,
-  argument bytes. `_meta` is not part of it.
+  argument bytes and the other params (every other top-level field, as sent). `_meta` is not part of it.
 - **Approval lifecycle:** Waiting → Approved or Refused; no answer by the deadline is Expired (never Refused: only
   a person refuses); Approved → Used (the yes was spent) or Expired (not used within the use window). A no stands
   until the answer deadline: the same call is refused until then, and asks afresh after.
 - **One yes per exact call.** A yes is spent once; the next identical call needs a new Approval.
 - **No withdrawal.** An answer is final.
 - **Agent words** (a reason and a work reference) are quoted to the approver, never interpreted.
-- **Refused before an Approval exists:** a call that asks to run as a task (a `task` member) or declares Tasks
-  where its gateway cannot cut the declaration out ([the Tasks rule](core-tasks-exemptions.md#2-rule-1-the-tasks-rule)),
-  carries any top-level key besides `name`,
-  `arguments` and `_meta`, carries a duplicate key, is otherwise malformed, or is too large (the full list is in
-  [the Check API reference](../reference/check-api.md#what-one-approval-covers)).
+- **Refused before an Approval exists:** a call that is malformed (a duplicate key, for one) or too large, or one
+  declaring a client capability the operator filters where its gateway cannot cut it out
+  ([which gateways can](core-tasks-exemptions.md#capability-not-a-rule)). The full list is in
+  [the Check API reference](../reference/check-api.md#what-one-approval-covers). A params field or a capability the
+  gate does not know is never a reason to refuse.
 - **Approval requirement** replaces a fixed "human" kind: groups, allowed surfaces, minimum assurance, sign-in age,
   deadlines.
 - **Policy sits outside the Approval domain** and answers only "no approval needed" or "requires X".
@@ -163,12 +163,13 @@ message CheckResponse {
     Pass pass = 1;                             // no approval needed, or a yes was just spent
     Pending pending = 2;                       // ticket: call approval_wait, then repeat the call
     Refused refused = 3;                       // a person's standing no, with an optional quoted comment
-    Rejected rejected = 4;                     // reason: malformed, task-requested or too-large
+    Rejected rejected = 4;                     // reason: malformed, too-large or capability-filtered
     Unavailable unavailable = 5;               // fail closed
     QueueFull queue_full = 6;                  // the caller has too many Approvals waiting
+    PassWithParams pass_with_params = 9;       // pass, with the params the caller forwards in place of its own
     // field 8 is kept for the executor's verdict (the gated call returned as a Task)
   }
-  string agent_text = 7;                       // what the agent is told; empty only for pass
+  string agent_text = 7;                       // what the agent is told; empty only for a pass
 }
 ```
 
@@ -203,7 +204,7 @@ nothing ([service design](service.md#key-flows)).
 ### Policy port
 
 ```ts
-interface Policy { decide(server, tool, args): PolicyVerdict }   // rules target tools, never agents
+interface Policy { decide(server, tool, args, otherParams): PolicyVerdict }   // rules target tools, never agents
 type PolicyVerdict = { kind: "none" } | { kind: "require"; requirement: RequirementName };  // an unknown name refuses
 
 interface ApprovalRequirement {      // config; every name checked at load
@@ -262,10 +263,11 @@ A later executor that returns the gated call itself as a Task needs no breaking 
 caller of `claim` (the only way a yes is spent), the Check API gains one verdict kind (additive by the v1 rule),
 and its task record joins the wait records.
 
-**Tasks behind a gateway.** A Task is an answer, and a hook cannot answer (E1), so only the wait returns one.
-A gated call's Tasks declaration is cut out before it reaches the server, so no task and no follow-up stands behind it
-(E3); a gateway that cannot replace params refuses a declaring call. The cut rebuilds the client capabilities from
-the five the protocol defines, by exact keys ([the capability table](core-tasks-exemptions.md#capability-not-a-rule)).
+**Tasks behind a gateway.** A Task is an answer, and a hook cannot answer (E1), so of this project's parts only the
+wait returns one. The gate does not act on Tasks: the server may answer a call the gate let through with a task of its
+own. Its follow-ups skip agentgateway's guardrail (E3) and pass the gate unchecked elsewhere, and neither opens a way
+round an approval, because no `tasks/*` message starts work ([the evidence](core-tasks-exemptions.md#evidence-tasks-follow-ups-start-no-work)).
+An operator may filter client capabilities by name ([the capability filter](core-tasks-exemptions.md#the-capability-filter-optional)).
 
 ## Deploying it
 
@@ -310,7 +312,8 @@ The floor guards strength, not isolation: keeping Approvals unreachable from age
 
 - **Costs:** three bespoke contracts (Check API, Answers API, ApprovalRequests); a policy hop inside the gateway's
   time budget; an integrated surface is only as trustworthy as its wiring (capped per surface); a gateway that
-  cannot replace params refuses calls that declare Tasks ([the capability table](core-tasks-exemptions.md#capability-not-a-rule)); the floor guards
+  cannot replace params refuses calls declaring a capability the operator filters
+  ([which gateways can](core-tasks-exemptions.md#capability-not-a-rule)); `tasks/update` can steer work already approved; the floor guards
   strength, not deployment isolation.
 - **Deferred:** automated review as a member of a requirement; OIDC CIBA; the executor (call as Task) at its seam.
 - **Not planned:** more than one approver per Approval; holding the gated call open; a gateway-less proxy.

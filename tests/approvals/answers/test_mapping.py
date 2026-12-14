@@ -121,7 +121,7 @@ def test_a_review_carries_the_exact_call_and_only_the_words_given(words: AgentWo
         CALL.server,
         CALL.tool,
     )
-    assert detail.arguments == CALL.arguments_json
+    assert (detail.arguments, detail.other_params) == (CALL.arguments_json, b"")
     assert detail.digest == DIGEST
     assert detail.state == answers_pb2.STATE_APPROVED
     assert detail.answer_deadline.ToDatetime(tzinfo=UTC) == deadline

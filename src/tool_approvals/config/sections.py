@@ -7,7 +7,6 @@ default. Rules between sections live in `config.checks`.
 """
 
 import re
-import unicodedata
 from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
@@ -332,22 +331,14 @@ class Argument(Section):
         return self
 
 
-_FORMAT: Final = "Cf"  # invisible format characters (zero-width space and joiners, the byte-order mark, soft hyphen)
-
-
-def key_fold(text: str) -> str:
-    """NFKC, casefold, NFKC again, then every character of Unicode category Cf removed."""
-    folded = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", text).casefold())
-    return "".join(char for char in folded if unicodedata.category(char) != _FORMAT)
-
-
 def _plain(name: str) -> bool:
     """Whether an argument name is neither empty nor padded with whitespace."""
     return bool(name) and name == name.strip()
 
 
 class Exemption(Section):
-    """One argument whitelist: every argument an exempted call may carry, by exact name."""
+    """One argument whitelist: every argument an exempted call may carry, by exact name (names that merely look alike
+    are different names)."""
 
     arguments: dict[Text, Argument]
 
@@ -357,15 +348,6 @@ class Exemption(Section):
         if isinstance(value, dict) and any(isinstance(name, str) and not _plain(name) for name in value):
             raise ValueError("an argument name is empty or padded")
         return value
-
-    @field_validator("arguments")
-    @classmethod
-    def _distinct_under_the_key_fold(cls, arguments: dict[str, Argument]) -> dict[str, Argument]:
-        seen: dict[str, str] = {}
-        for name in arguments:
-            if (first := seen.setdefault(key_fold(name), name)) != name:
-                raise ValueError(f"{first!r} and {name!r} are the same name under the key fold")
-        return arguments
 
 
 class Rule(Section):
@@ -384,6 +366,37 @@ class Policy(Section):
     default: Text  # a requirement's name, or NO_APPROVAL
 
 
+class NameList(Section):
+    """Which names are let through, by exact name: only those in `allow` (an empty one lets none through), or every
+    one but those in `deny`."""
+
+    allow: tuple[Text, ...] | None = None
+    deny: Annotated[tuple[Text, ...], Field(min_length=1)] | None = None
+
+    @model_validator(mode="after")
+    def _one_list(self) -> Self:
+        if (self.allow is None) == (self.deny is None):
+            raise ValueError("give exactly one of allow and deny")
+        names = self.allow if self.deny is None else self.deny
+        if names is not None and len(set(names)) != len(names):
+            raise ValueError("a name is listed twice")
+        return self
+
+
+class ClientCapabilities(Section):
+    """The optional filter on the client capabilities a tools/call declares: its members (`capabilities`) and the ids
+    inside its `extensions`. A list left out keeps everything at its level."""
+
+    capabilities: NameList | None = None
+    extensions: NameList | None = None
+
+    @model_validator(mode="after")
+    def _filters_something(self) -> Self:
+        if self.capabilities is None and self.extensions is None:
+            raise ValueError("name at least one of capabilities and extensions")
+        return self
+
+
 # On a stop signal /readyz answers 503 for this long before the listeners close (load balancers move away first).
 DRAIN: Final = timedelta(seconds=5)
 
@@ -397,6 +410,7 @@ class Gate(Section):
     ext_mcp: ExtMcp | None = None
     ext_authz: ExtAuthz | None = None
     policy: Policy
+    client_capabilities: ClientCapabilities | None = None  # absent: nothing is filtered
 
     def adapters(self) -> Iterator[tuple[str, GatewayAdapter]]:
         """Each enabled gateway adapter section, by its key, in GATEWAY_ADAPTERS order."""

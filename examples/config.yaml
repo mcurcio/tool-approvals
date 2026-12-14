@@ -99,6 +99,8 @@ gate:
     principal_path: [envoy.filters.http.jwt_authn, payload, sub] # filter name, then keys
     server_key: server # default; the route's context_extensions key naming its server
     exposed_wait_tool: approval_wait # Envoy does not prefix tool names
+  # client_capabilities: # optional; left out, nothing a client declares is filtered
+  #   extensions: { deny: ["io.modelcontextprotocol/tasks"] } # or capabilities; each one of allow and deny
   policy:
     kind: rules
     rules: # first match wins; rules target tools: server and tool, each a case-sensitive glob (default "*")

@@ -41,7 +41,13 @@ async def serve(view: GateView, stopping: asyncio.Event) -> int:
     try:
         policy = RulesFilePolicy(view.policy)
         core = CheckCore(
-            policy, requests, view.requirements, view.check_budget, AsyncioTimeouts(), view.wait_route.server
+            policy,
+            requests,
+            view.requirements,
+            view.check_budget,
+            AsyncioTimeouts(),
+            view.wait_route.server,
+            view.capability_filter,
         )
         servings: list[Coroutine[Any, Any, None]] = [
             drain_then_stop(stopping, view.drain, stop),

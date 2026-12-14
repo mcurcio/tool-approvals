@@ -10,7 +10,7 @@ from typing import Any, Final, Literal
 
 import httpx
 
-from tests.conformance.gateways import CallOutcome, RawOutcome
+from tests.conformance.gateways import CallOutcome, RawOutcome, params_json
 from tests.e2e.agents import AgentKeys
 from tests.fixtures.echo_tool import EchoTool
 
@@ -51,13 +51,11 @@ class HttpMcpGateway:
         *,
         headers: Mapping[str, str] | None = None,
         meta: Mapping[str, object] | None = None,
+        other: Mapping[str, object] | None = None,
     ) -> CallOutcome:
         before = len(self._echo.received())
         url = self.url_of(server)
-        params = b'{"name":' + json.dumps(self._tool_of(server, tool)).encode() + b',"arguments":' + arguments_json
-        if meta is not None:
-            params += b',"_meta":' + json.dumps(meta).encode()
-        params += b"}"
+        params = params_json(self._tool_of(server, tool), arguments_json, meta, other)
         body = b'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":' + params + b"}"
         async with httpx.AsyncClient(timeout=_TIMEOUT_S) as http:
             session = await self._initialize(http, url, principal)

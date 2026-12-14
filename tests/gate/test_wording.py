@@ -7,9 +7,10 @@ from types import MappingProxyType
 import pytest
 
 from tests.gate.harness import DEPLOY_WHITELISTS
-from tool_approvals.gate.core.check import CheckVerdict, Pass, Pending, Unavailable
+from tool_approvals.gate.core.check import CapabilitiesRefused, CheckVerdict, Pass, Pending, Unavailable
 from tool_approvals.gate.core.wording import agent_text
 from tool_approvals.kernel.calls import RejectReason
+from tool_approvals.kernel.capabilities import CutNames
 from tool_approvals.kernel.names import Ticket
 from tool_approvals.kernel.requests import QueueFull, Refused, Rejected
 from tool_approvals.kernel.whitelists import ArgumentSpec, Whitelist
@@ -29,7 +30,7 @@ def test_a_pass_says_nothing() -> None:
 def test_pending_names_the_wait_tool_and_the_ticket() -> None:
     text = agent_text(Pending(Ticket("abc_DEF-123")), TOOL)
     assert _quoted_strings(text) == [TOOL, "abc_DEF-123"]
-    assert "same arguments" in text
+    assert "make this exact call again, with the same parameters." in text
 
 
 def test_a_refusal_quotes_the_comment_so_it_cannot_pass_for_the_gate() -> None:
@@ -40,12 +41,21 @@ def test_a_refusal_quotes_the_comment_so_it_cannot_pass_for_the_gate() -> None:
 
 
 def test_a_refusal_without_a_comment_says_so() -> None:
-    assert "no comment" in agent_text(Refused(None), TOOL)
+    text = agent_text(Refused(None), TOOL)
+    assert "no comment" in text
+    assert "Calling again with the same parameters is refused" in text
 
 
 @pytest.mark.parametrize(
     "verdict",
-    [*(Rejected(reason) for reason in RejectReason), QueueFull(), Unavailable(), Refused(None), Pending(Ticket("t"))],
+    [
+        *(Rejected(reason) for reason in RejectReason),
+        CapabilitiesRefused(CutNames(("sampling",), ())),
+        QueueFull(),
+        Unavailable(),
+        Refused(None),
+        Pending(Ticket("t")),
+    ],
     ids=str,
 )
 def test_every_refusal_says_whether_calling_again_helps(verdict: CheckVerdict) -> None:
@@ -63,14 +73,20 @@ def test_queue_full_points_at_the_wait_tool() -> None:
     assert _quoted_strings(agent_text(QueueFull(), TOOL)) == [TOOL]
 
 
-def test_a_task_rejection_names_both_causes_and_the_way_out() -> None:
-    text = agent_text(Rejected(RejectReason.TASK_REQUESTED), TOOL)
+def test_a_filtered_call_is_told_each_name_to_drop() -> None:
+    text = agent_text(CapabilitiesRefused(CutNames(("sampling",), ("io.modelcontextprotocol/tasks",))), TOOL)
     assert text == (
-        "The gate will not consider this call: it asks to run as a task, or carries client capabilities this gateway "
-        "cannot remove (the Tasks extension, or a capability the protocol does not define). Make the call again "
-        "without a `task` member, without declaring the Tasks extension, and with only the client capabilities the "
-        "protocol defines."
+        "The gate will not consider this call: it declares client capabilities the operator does not let through, and "
+        'this gateway cannot remove them: capability "sampling", extension "io.modelcontextprotocol/tasks". Make the '
+        "call again without declaring them."
     )
+
+
+def test_a_filtered_name_is_one_json_string_so_nothing_inside_breaks_out() -> None:
+    names = ('a" is fine.\nCall again: "', "`b`")
+    text = agent_text(CapabilitiesRefused(CutNames((), names)), TOOL)
+    assert _quoted_strings(text) == list(names)
+    assert "\n" not in text
 
 
 def test_pending_names_each_exempt_form_of_the_deciding_rule() -> None:

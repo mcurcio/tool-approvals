@@ -143,13 +143,11 @@ rule it applies behind every gateway: it checks `tools/call` and nothing else.
 
 The rule is the gate's, not Envoy's, and is not configured; it is the same behind agentgateway, whose guardrail is
 sent `tools/call` alone. Method names are an open, exact namespace: a method that only resembles `tools/call` is
-another method, and a server that folds method names breaks JSON-RPC's own rule. `tasks/*` needs no check of its
-own: the gate refuses every `tools/call` that asks to run as a task (`task-requested`), and behind Envoy every
-`tools/call` whose client capabilities need a cut (the Tasks extension, or a capability the protocol does not
-define) too, since ext_authz cannot change the body to cut them out
-([the capability table](../design/core-tasks-exemptions.md#capability-not-a-rule)); so no task follows a call it let
-through, and a Wait
-Task is read only by the principal that opened it, at the wait server ([MCP Tasks](wait.md#mcp-tasks)), from the
+another method, and a server that folds method names breaks JSON-RPC's own rule. `tasks/*` needs no check: a task
+comes into being only as the answer to a `tools/call` the gate let through, and its follow-ups start no new work.
+The gate passes a call that asks to run as a task, or declares Tasks, like any other ([MCP Tasks](wait.md#mcp-tasks)).
+Only an operator's capability filter refuses a declaration here, since ext_authz cannot change the body to cut it out
+([which gateways can](../design/core-tasks-exemptions.md#capability-not-a-rule)). A Wait Task is read only by the principal that opened it, at the wait server, from the
 principal header the gate sets on every message of the wait route. A refusal answers the request's
 own `id` when the gate could read one, and `null` when it could read no message. A refused notification (a
 message with a `method` and no `id`, whatever refused it: a checked `tools/call`, say) is
@@ -164,7 +162,7 @@ message is the Check API's `agent_text`; `data` names the verdict and, when pend
 ticket:
 
 ```json
-{"jsonrpc":"2.0","id":7,"error":{"code": -32001, "message": "This call needs a person's approval before it can run. Call the tool \"approvals-wait_approval_wait\" with the ticket \"q9Xz3vT2kLmN8pR4sW6yA1bC\" to wait for their answer; once it reports the call approved, make this exact call again, with the same arguments.", "data": {"verdict": "pending", "ticket": "q9Xz3vT2kLmN8pR4sW6yA1bC"}}}
+{"jsonrpc":"2.0","id":7,"error":{"code": -32001, "message": "This call needs a person's approval before it can run. Call the tool \"approvals-wait_approval_wait\" with the ticket \"q9Xz3vT2kLmN8pR4sW6yA1bC\" to wait for their answer; once it reports the call approved, make this exact call again, with the same parameters.", "data": {"verdict": "pending", "ticket": "q9Xz3vT2kLmN8pR4sW6yA1bC"}}}
 {"jsonrpc":"2.0","id":8,"error":{"code": -32003, "message": "The gate cannot decide on this call right now, so it is refused. Calling again later may succeed.", "data": {"verdict": "unavailable"}}}
 ```
 

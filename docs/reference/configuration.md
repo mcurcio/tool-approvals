@@ -226,6 +226,8 @@ gate:
     principal_path: [envoy.filters.http.jwt_authn, payload, sub] # filter name, then keys
     server_key: server # default; the route's context_extensions key naming its server
     exposed_wait_tool: approval_wait # Envoy does not prefix tool names
+  # client_capabilities: # optional; left out, nothing a client declares is filtered
+  #   extensions: { deny: ["io.modelcontextprotocol/tasks"] } # or capabilities; each one of allow and deny
   policy:
     kind: rules
     rules: # first match wins; rules target tools: server and tool, each a case-sensitive glob (default "*")
@@ -234,6 +236,41 @@ gate:
       - { server: "*", tool: "read_*", require: none }
     default: none
 ```
+
+### The capability filter: `client_capabilities`
+
+On MCP revision `2026-07-28` a client declares, on each request, what it can do: the client capabilities, at
+`_meta["io.modelcontextprotocol/clientCapabilities"]`. The gate passes them as sent. `gate.client_capabilities` is an
+optional filter for an operator who does not want some of them to reach tool servers. Left out, nothing is filtered:
+
+```yaml
+gate:
+  client_capabilities:                              # leave it out: nothing is filtered (the default)
+    capabilities: { deny: [sampling] }              # members of the client capabilities
+    extensions: { deny: ['io.modelcontextprotocol/tasks'] }   # ids inside its `extensions`
+```
+
+`capabilities` and `extensions` are each optional, and each gives exactly one of `allow` and `deny`: a list of exact
+names. `allow` keeps only the names listed; `deny` keeps every name but those listed. A list not set keeps everything at
+its level. Names are compared exactly, after JSON unescaping; another spelling is another name.
+
+- `allow: []` cuts everything at its level.
+- With `capabilities: { allow: [...] }`, list `extensions` too, or every extension is cut with it.
+- `extensions` may be an object (its keys are the ids) or a list of strings. A list element that is not a string has no
+  name: `allow` cuts it, `deny` keeps it. Client capabilities that are not an object, or `extensions` that is neither
+  an object nor a list, hold no names and are left as they are.
+- The filter reads `tools/call` requests only, and none on the wait route. Capabilities a client sends once, on
+  `initialize` (revisions before `2026-07-28`), are not filtered. `task` is a params field, not a capability.
+- `_meta` is not part of what an approval covers, so a yes holds whether or not something was cut.
+
+One rule behind every gateway: what the filter does not let through is cut where the gateway can forward edited params,
+and the call is refused where it cannot. A refused agent is told which names to stop declaring.
+
+| Gateway | A call declaring a filtered name |
+|---|---|
+| agentgateway (`ext_mcp`) | Goes on with the name cut out |
+| Envoy (`ext_authz`) | Refused: ext_authz cannot change the body. Before filtering a name your clients always declare, know that until they stop they reach only the wait tool through Envoy |
+| Check API | Goes on with the name cut out when the caller sets [`replaces_params`](check-api.md#the-request), else refused |
 
 ### Argument exemptions: `no_approval_when`
 
@@ -270,7 +307,8 @@ authorization, so an agent that should not use a tool has it disabled there. A r
 **Matching.** When the matched rule has `no_approval_when`, the call runs without approval if, and only if, it fits
 at least one whitelist: **every** key of `arguments` is named in it (exact code points), **every** named argument
 not marked `optional` is present, and **every** present value is accepted by its argument. Otherwise the rule's
-`require` applies. A missing `arguments` counts as no arguments.
+`require` applies. A missing `arguments` counts as no arguments. A call carrying any top-level params field besides
+`name`, `arguments` and `_meta` fits no whitelist.
 
 - `values` accepts a value identical to one listed: same JSON type and value. Strings, integers and booleans only;
   `true` never equals `1`, `"1"` never equals `1`. No case folding, trimming or glob.
@@ -315,6 +353,7 @@ as narrow as the tool allows.
 | `check_api` | The [Check API](check-api.md): `grpc`, `json`, or both. `exposed_wait_tool` is named in the refusal's words |
 | `ext_mcp` | The [agentgateway](agentgateway.md) hook. `principal_key`: the key in the processor's `metadata` that carries the principal. `hook_timeout`: the gateway's own timeout on the hook (agentgateway's default is 10 s) |
 | `ext_authz` | The [Envoy](envoy.md) hook. `hook_timeout` has no default: set Envoy's `ext_authz` timeout to it. `principal_path`: the filter's dynamic-metadata namespace, then the keys down to the principal string. `server_key`: the `context_extensions` key naming the route's server |
+| `client_capabilities` | Optional [capability filter](#the-capability-filter-client_capabilities): which client capabilities and extensions a call may declare to its tool server. Left out, nothing is filtered |
 | `policy` | `kind: rules` is the built-in policy; AuthZEN and OPA adapters are planned (milestone 5). A rule matches when its server and tool matchers both match (a glob, a list of exact names, or `{regex: …}`: [name matchers](#argument-exemptions-no_approval_when)). The first matching rule decides; with none matching, `default` does. `require` names a requirement, or `none` for no approval |
 
 Each mapping listener is optional; a gate serves the ones present. `exposed_wait_tool` is the wait tool's name as
@@ -322,7 +361,7 @@ agents see it through that gateway: with agentgateway's `prefixMode: always` it 
 Envoy routes each server on its own path and does not prefix, so there it is `wait.tool` itself.
 Every mapping is an optional adapter in front of one gateway-neutral core: the core sees only the principal, the
 server, the hook's deadline and whether the gateway can replace params, never a gateway's own keys. Policy sees
-only the server, the tool and the arguments.
+only the server, the tool, the arguments and the other params fields.
 
 ## `wait`
 
@@ -478,8 +517,11 @@ Besides each value's grammar and the unknown-key and duplicate-key refusals:
   (`the same whitelist as no_approval_when[k]`, whatever the order of its arguments and values).
 - Each exempt argument: exactly one of `values` and `regex` (`give exactly one of values and regex`); `values` not
   empty, only strings, integers and booleans, none listed twice (`a value is listed twice`) and no string holding
-  NUL (`a string holds NUL`); no name empty or padded with whitespace (`an argument name is empty or padded`), and
-  no two names in one whitelist equal under the key fold (`'<a>' and '<b>' are the same name under the key fold`).
+  NUL (`a string holds NUL`); no name empty or padded with whitespace (`an argument name is empty or padded`). Names
+  are exact, so `mode` and `MODE` are two arguments and load together.
+- `gate.client_capabilities`: at least one of its two lists (`name at least one of capabilities and extensions`); each
+  gives exactly one of `allow` and `deny` (`give exactly one of allow and deny`), with no name twice (`a name is listed
+  twice`) and a `deny` that is not empty. A filter beside `gate.ext_authz`, which cannot cut, is not an error.
 - `gate.ext_authz` needs Envoy's types installed (the `envoy` extra; the image carries it).
 - `channels`: no name twice; at most one `web_push`; a webhook `url` an absolute http or https URL; every
   `push_origins` entry an https origin; `vapid_subject` a `mailto:` or `https:` URI; with any channel,

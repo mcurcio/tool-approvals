@@ -38,7 +38,6 @@ from tool_approvals.serving.deadlines import within
 
 UNKNOWN = RequirementName("no-such-requirement")
 MALFORMED = replace(CALL_REF, params=b'{"name":')
-TASK = replace(CALL_REF, params=b'{"name":"delete","task":{}}')
 TOO_LARGE = replace(CALL_REF, params=b'{"name":"delete","arguments":{"pad":"' + b"x" * MAX_PARAMS_BYTES + b'"}}')
 
 
@@ -67,7 +66,6 @@ async def test_request_answers_every_kind(edge: Edge) -> None:
     assert await edge.hook.request(CALL_REF, HUMAN.name) == Ticketed(ticket)  # one live Approval per call
     assert await edge.hook.request(CALL_REF, UNKNOWN) == UnknownRequirement()
     assert await edge.hook.request(MALFORMED, HUMAN.name) == Rejected(RejectReason.MALFORMED)
-    assert await edge.hook.request(TASK, HUMAN.name) == Rejected(RejectReason.TASK_REQUESTED)
     assert await edge.hook.request(TOO_LARGE, HUMAN.name) == Rejected(RejectReason.TOO_LARGE)
     await _ticket(edge, call_ref("/b"))
     await _ticket(edge, call_ref("/c"))

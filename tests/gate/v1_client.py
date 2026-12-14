@@ -19,14 +19,20 @@ class UnknownKind:
     """A verdict this client does not know: it refuses the call."""
 
 
+@dataclass(frozen=True, slots=True)
+class CapabilityFiltered:
+    """The operator filters a capability the call declares; which one, only the agent text says."""
+
+
 _REASONS: Final = {
     calls_pb2.Rejected.REASON_MALFORMED: RejectReason.MALFORMED,
-    calls_pb2.Rejected.REASON_TASK_REQUESTED: RejectReason.TASK_REQUESTED,
     calls_pb2.Rejected.REASON_TOO_LARGE: RejectReason.TOO_LARGE,
 }
 
 
-def _rejected(response: check_pb2.CheckResponse) -> CheckVerdict | UnknownKind:
+def _rejected(response: check_pb2.CheckResponse) -> CheckVerdict | CapabilityFiltered | UnknownKind:
+    if response.rejected.reason == calls_pb2.Rejected.REASON_CAPABILITY_FILTERED:
+        return CapabilityFiltered()
     reason = _REASONS.get(response.rejected.reason)
     return UnknownKind() if reason is None else Rejected(reason)
 
@@ -35,7 +41,7 @@ def _refused(response: check_pb2.CheckResponse) -> Refused:
     return Refused(response.refused.comment if response.refused.HasField("comment") else None)
 
 
-_READERS: Final[dict[str, Callable[[check_pb2.CheckResponse], CheckVerdict | UnknownKind]]] = {
+_READERS: Final[dict[str, Callable[[check_pb2.CheckResponse], CheckVerdict | CapabilityFiltered | UnknownKind]]] = {
     "pass": lambda _: Pass(),
     "pass_with_params": lambda response: Pass(params=response.pass_with_params.forward_params),
     "pending": lambda response: Pending(Ticket(response.pending.ticket)),
@@ -46,7 +52,7 @@ _READERS: Final[dict[str, Callable[[check_pb2.CheckResponse], CheckVerdict | Unk
 }
 
 
-def read_verdict(response: check_pb2.CheckResponse) -> CheckVerdict | UnknownKind:
+def read_verdict(response: check_pb2.CheckResponse) -> CheckVerdict | CapabilityFiltered | UnknownKind:
     """The verdict, or UnknownKind for one this client does not know (an unset oneof, an unknown reason)."""
     kind = response.WhichOneof("verdict")
     reader = None if kind is None else _READERS.get(kind)

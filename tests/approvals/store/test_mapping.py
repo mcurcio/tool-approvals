@@ -1,6 +1,7 @@
 """The SQL unit of work: what it stores and loads back, the audit fields and events of every change, and what it
 refuses (a lost race, a lock wait past lock_timeout)."""
 
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -66,6 +67,19 @@ async def test_a_stored_approval_loads_back_as_the_domain_object_it_was(world: S
     assert row["requirement_name"] == HUMAN.name
     assert snapshot_json(loaded.requirement) == snapshot_json(HUMAN)
     assert row["version"] == loaded.version
+
+
+async def test_other_params_load_back_byte_for_byte_and_bind_the_claim(world: StoreWorld) -> None:
+    other = '{"task":{"ttl": 1.50},"v\u00e9ndor":["\\u00e9",null]}'.encode()
+    call = replace(CALL_REF, params=b'{"name":"delete",' + other[1:])
+    ticket = await world.ticket(call)
+    loaded = await _load(world, ticket)
+    assert loaded.call.other_params_json == other
+    assert (await world.row(ticket))["fingerprint"] == loaded.call.fingerprint
+    await world.answer(ticket, Verdict.APPROVE)
+    changed = replace(call, params=call.params.replace(b"1.50", b"1.5"))
+    assert await world.requests.claim(changed, HUMAN.name, HOOK) == NotApproved()
+    assert await world.requests.claim(call, HUMAN.name, HOOK) == Claimed()
 
 
 async def test_answered_at_is_the_answers_database_time_and_loads_back(world: StoreWorld) -> None:

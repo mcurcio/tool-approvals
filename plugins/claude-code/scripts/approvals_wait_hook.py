@@ -43,7 +43,7 @@ MAX_TOOL_CHARS = 200  # how much of a tool name a wake quotes
 _PENDING = re.compile(
     r"This call needs a person's approval before it can run\. Call the tool \"(?:[^\"\\]|\\.)*\" with the ticket "
     r"\"(" + waiter.TICKET_PATTERN + r")\" to wait for their answer; once it reports the call approved, make this "
-    r"exact call again, with the same arguments\."
+    r"exact call again, with the same parameters\."
 )
 
 

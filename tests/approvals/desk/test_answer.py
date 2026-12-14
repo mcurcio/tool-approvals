@@ -128,6 +128,23 @@ async def test_what_an_agent_wrote_renders_as_visible_escaped_text(desk: Desk) -
         assert shown in text
 
 
+async def test_other_params_show_as_sent_and_re_rendered_only_when_there_are_any(desk: Desk) -> None:
+    """They are the agent's own text too: escaped, and nothing hidden in them."""
+    plain = (await _review(desk, await desk.world.ticket()))[0].text
+    assert "Other parameters" not in plain
+    other = '"task":{"ttl":1,"note":"<script>alert(7)</script>\u202e"}'
+    params = ('{"name":"delete","arguments":{},' + other + "}").encode()
+    text = (await _review(desk, await desk.world.ticket(CallRef(AGENT, SERVER, params))))[0].text
+    assert "<h2>Other parameters, as sent (the approval covers these too)</h2>" in text
+    note = "&#34;note&#34;:&#34;&lt;script&gt;alert(7)&lt;/script&gt;\\u202e&#34;"
+    assert f"<pre>{{&#34;task&#34;:{{&#34;ttl&#34;:1,{note}}}}}</pre>" in text
+    assert "<pre>{\n  &#34;task&#34;: {\n    &#34;note&#34;: " in text  # indented, keys sorted
+    tags = _Tags()
+    tags.feed(text)
+    assert tags.names <= _TEMPLATE_TAGS
+    assert "\u202e" not in text
+
+
 async def test_the_review_and_the_answer_are_never_stored_by_a_cache(desk: Desk) -> None:
     ticket = await desk.world.ticket()
     person = desk.person()

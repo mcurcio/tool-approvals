@@ -26,8 +26,15 @@ RULES = RulesView(
 )
 
 
-def _input(server: str, tool: str, arguments: Mapping[str, object] | None = None) -> PolicyInput:
-    return PolicyInput(ServerName(server), ToolName(tool), MappingProxyType(dict(arguments or {})))
+def _input(
+    server: str, tool: str, arguments: Mapping[str, object] | None = None, other: Mapping[str, object] | None = None
+) -> PolicyInput:
+    return PolicyInput(
+        ServerName(server),
+        ToolName(tool),
+        MappingProxyType(dict(arguments or {})),
+        MappingProxyType(dict(other or {})),
+    )
 
 
 @pytest.mark.parametrize(
@@ -74,6 +81,16 @@ def _call(tool: str, arguments: Mapping[str, object]) -> PolicyInput:
 @pytest.mark.parametrize("arguments", [{"mode": "dry-run"}, {"mode": "plan", "target": "web-1"}, {}])
 async def test_a_call_fitting_a_whitelist_runs_without_approval(arguments: Mapping[str, object]) -> None:
     assert await RulesFilePolicy(DEPLOY_RULES).decide(_call("deploy", arguments)) == NoApproval()
+
+
+@pytest.mark.parametrize("value", [{}, None, "s"])
+async def test_a_call_carrying_another_params_field_fits_no_whitelist(value: object) -> None:
+    call = _input("builds", "deploy", {"mode": "dry-run"}, {"task": value})
+    assert await RulesFilePolicy(DEPLOY_RULES).decide(call) == Require(LIGHT, DEPLOY_WHITELISTS)
+
+
+async def test_a_rule_requiring_nothing_lets_a_call_with_another_params_field_run() -> None:
+    assert await RulesFilePolicy(RULES).decide(_input("files", "read_file", None, {"task": {}})) == NoApproval()
 
 
 async def test_a_call_fitting_no_whitelist_requires_approval_and_carries_the_whitelists() -> None:

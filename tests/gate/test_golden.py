@@ -1,6 +1,6 @@
 """The golden cases through the gate's real listeners: the Check API over gRPC and JSON (with and without
 `replaces_params`), ext_mcp and ext_authz agree on every verdict and its agent text, and Approvals sees the exact
-params bytes (a declaring call's cut ones)."""
+params bytes the gateway received."""
 
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -26,9 +26,9 @@ from tests.gate.harness import (
     running_gate,
     tools_call,
 )
-from tests.gate.v1_client import from_json, read_verdict
+from tests.gate.v1_client import CapabilityFiltered, from_json, read_verdict
 from tool_approvals.contract.check.v1 import check_pb2
-from tool_approvals.gate.core.check import CheckVerdict, Pass, Pending
+from tool_approvals.gate.core.check import CapabilitiesRefused, CheckVerdict, Pass, Pending
 from tool_approvals.gate.core.wording import agent_text
 
 
@@ -37,9 +37,18 @@ def tls(tmp_path: Path) -> TlsFiles:
     return tls_files(tmp_path, ["localhost"])
 
 
-def _on_the_wire(verdict: CheckVerdict) -> CheckVerdict:
-    """What a Check API caller reads back: a Pending's exempt forms reach it only in the agent text."""
-    return replace(verdict, exemptions=()) if isinstance(verdict, Pending) else verdict
+def _on_the_wire(verdict: CheckVerdict) -> CheckVerdict | CapabilityFiltered:
+    """What a Check API caller reads back: a Pending's exempt forms, the names a filter would cut, and who the wait
+    route's caller is (which it attested itself) are not among its fields."""
+    match verdict:
+        case Pending():
+            return replace(verdict, exemptions=())
+        case CapabilitiesRefused():
+            return CapabilityFiltered()
+        case Pass():
+            return replace(verdict, attested=None)
+        case _:
+            return verdict
 
 
 def _check_request(case: Case, replaces_params: bool) -> check_pb2.CheckRequest:
@@ -76,9 +85,9 @@ async def _over_ext_authz(gate: Gate, case: Case, replaces_params: bool) -> None
     )
     verdict = expected(case, replaces_params=False)
     if isinstance(verdict, Pass):
-        assert_allowed(response)
+        assert_allowed(response, verdict.attested)
     else:
-        assert_denied(response, verdict, b"7")
+        assert_denied(response, verdict, b"" if case.unreadable else b"7")
 
 
 # Each mapping, and whether it can replace params: agentgateway's ext_mcp can (`mutated`), Envoy's ext_authz cannot
@@ -98,6 +107,6 @@ MAPPINGS: Final[dict[str, tuple[Callable[[Gate, Case, bool], Awaitable[None]], b
 async def test_golden_case(case: Case, mapping: str, tls: TlsFiles) -> None:
     over, replaces_params = MAPPINGS[mapping]
     script = Script(claim=list(case.claim), request=list(case.request), delay=case.delay)
-    async with running_gate(script, tls, case.budget) as gate:
+    async with running_gate(script, tls, case.budget, case.capability_filter) as gate:
         await over(gate, case, replaces_params)
     assert script.calls == approvals_calls(case, replaces_params=replaces_params)

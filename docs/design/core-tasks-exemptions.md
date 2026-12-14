@@ -2,7 +2,7 @@
 
 > **Status:** proposed 2026-12-11, re-derived 2026-12-14 from the maintainer's answers (§0, §7). The argument
 > exemptions and tool-only rules (§3) are built. The Tasks block that was built with them is **withdrawn**: §2
-> replaces it, and §9 "Revision 3" lists the code changes.
+> replaces it and is built too (§9 "Revision 3").
 > **Layer:** module and interfaces (core rules, the policy-file schema, the Check and Answers APIs). It reopens three
 > system-layer statements (§2 "Reopened") and removes one system-layer noun, gateway attributes (§3).
 >
@@ -522,7 +522,7 @@ additive contract changes, eleven docs.
 
 ### Next
 
-The implementer makes §9 "Revision 3" on this branch; everything ships as one minor release.
+§9 "Revision 3" is built on this branch; everything ships as one minor release.
 
 ## 8. Review answers
 

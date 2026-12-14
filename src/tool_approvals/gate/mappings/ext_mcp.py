@@ -4,8 +4,9 @@ method itself, which is the gate's one message rule (`gate.core.messages`): only
 route's other messages (tasks/get) never reach this hook, so agentgateway's wait target sets the principal header on
 them itself, from the same expression as the hook's principal (docs/reference/agentgateway.md).
 
-agentgateway can replace a call's params (`mutated`), so a call declaring Tasks is passed with the declaration cut out
-(`Pass.params`). It runs no other RBAC on a mutated request, which is one more reason this processor stays last."""
+agentgateway can replace a call's params (`mutated`), so a call the operator's capability filter cuts goes on with
+the filtered params (`Pass.params`). It runs no other RBAC on a mutated request, which is one more reason this
+processor stays last."""
 
 from collections.abc import Mapping
 from typing import Final

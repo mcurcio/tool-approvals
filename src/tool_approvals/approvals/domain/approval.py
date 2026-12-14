@@ -166,14 +166,15 @@ class Approval:
     def claim(
         self, current: Requirement, scale: AssuranceScale, by: Actor, now: datetime, retention: timedelta
     ) -> Claimed | NotApproved:
-        """Spend the yes: Approved, its answer meeting stricter(snapshot, current), and `now` before the use deadline
-        as the current use window reckons it, becomes Used (event USED). A yes failing either ends Expired by
-        REQUIREMENT: NotApproved."""
+        """Spend the yes: Approved, its answer given for exactly what this Approval's digest covers and meeting
+        stricter(snapshot, current), and `now` before the use deadline as the current use window reckons it, becomes
+        Used (event USED). A yes failing any of them ends Expired by REQUIREMENT: NotApproved. The digests differ
+        only when another release showed the approver less of the call than this one knows."""
         self.pass_deadlines(now, retention, DEADLINE_ACTOR)
         if self.state is not State.APPROVED or self.answer is None:
             return NotApproved()
         effective = stricter(self.requirement, current, scale)
-        if not _still_meets(self.answer, effective, scale):
+        if self.answer.digest != self.digest or not _still_meets(self.answer, effective, scale):
             self._end(State.EXPIRED, REQUIREMENT_ACTOR, now, retention)
             return NotApproved()
         deadline = self._use_deadline(current)

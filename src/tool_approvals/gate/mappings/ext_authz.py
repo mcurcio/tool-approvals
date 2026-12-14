@@ -2,7 +2,7 @@
 route. Envoy sees every HTTP request on the route, so `classify` reads the HTTP facts and hands the body to the
 gate's one message rule (`gate.core.messages`); the servicer only translates Envoy's AttributeContext into
 HttpFacts and the classification (or the checker's verdict) into a CheckResponse. ext_authz can change headers,
-never the body, so this mapping cannot replace params: what that means for a call declaring Tasks is
+never the body, so this mapping cannot replace params: what that means for a configured capability filter is
 docs/design/core-tasks-exemptions.md §Capability, not a rule."""
 
 import json

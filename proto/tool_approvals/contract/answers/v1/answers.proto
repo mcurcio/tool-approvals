@@ -40,9 +40,12 @@ message ApprovalDetail {
   Requirement requirement = 8;
   State state = 9;
   google.protobuf.Timestamp answer_deadline = 10;
-  // SHA-256 of what is shown (principal, server, tool, argument bytes, words, requirement name); a binding surface
-  // sends it back as AnswerRequest.shown_digest.
+  // SHA-256 of what is shown (principal, server, tool, argument bytes, other params, words, requirement name); a
+  // binding surface sends it back as AnswerRequest.shown_digest.
   bytes digest = 11;
+  // The call's other top-level params fields, as one JSON object of their exact bytes; empty when it has none. The
+  // approval covers them: show them as text beside the arguments.
+  bytes other_params = 12;
 }
 
 message Requirement {

@@ -22,6 +22,7 @@ from tool_approvals.config.views import (
     migrate_view,
     wait_view,
 )
+from tool_approvals.kernel.capabilities import CapabilityFilter, NameFilter
 from tool_approvals.kernel.methods import Method
 from tool_approvals.kernel.names import AssuranceName, RequirementName, ServerName, SurfaceName
 from tool_approvals.kernel.requirements import Floor, GroupRef, Requirement, SurfaceRule
@@ -105,6 +106,32 @@ def test_an_exempting_rule_reaches_the_gate_as_matchers_and_whitelists(tmp_path:
     assert empty == ExemptionView(Whitelist({}), {})
 
 
+_TASKS = "io.modelcontextprotocol/tasks"
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        (
+            {"capabilities": {"deny": ["sampling"]}, "extensions": {"deny": [_TASKS]}},
+            CapabilityFilter(NameFilter(frozenset({"sampling"}), False), NameFilter(frozenset({_TASKS}), False)),
+        ),
+        (
+            {"capabilities": {"allow": ["elicitation", "Elicitation"]}},
+            CapabilityFilter(NameFilter(frozenset({"elicitation", "Elicitation"}), True), None),
+        ),
+        ({"extensions": {"allow": []}}, CapabilityFilter(None, NameFilter(frozenset(), True))),  # cuts every one
+    ],
+    ids=["deny both", "allow capabilities", "allow no extension"],
+)
+def test_the_capability_filter_reaches_the_gate(configured: Any, expected: CapabilityFilter, tmp_path: Path) -> None:
+    document = _example()  # it runs Envoy too: a filter beside a gateway that cannot cut is no error
+    assert "ext_authz" in document["gate"]
+    document["gate"]["client_capabilities"] = configured
+    view = gate_view(load(_write(tmp_path, document)), {"GATE_APPROVALS_BEARER": "b"})
+    assert view.capability_filter == expected
+
+
 def test_a_name_matcher_is_exactly_one_form() -> None:
     with pytest.raises(ValueError, match="exactly one"):
         NameMatcher("*", frozenset({"a"}), None)
@@ -137,6 +164,7 @@ def test_the_gate_view_mirrors_its_sections() -> None:
     )
     assert view.policy.default is None
     assert view.requirements == {RequirementName("reviewed")}
+    assert view.capability_filter is None  # nothing is filtered unless the operator says so
     assert view.wait_route == WaitRouteView(ServerName("approvals-wait"), "x-approvals-principal")
     assert [entry.name for entry in view.registry] == [
         "gateway-hook",

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from dataclasses import replace
 
 import pytest
 from hypothesis import given, settings
@@ -9,7 +10,6 @@ from hypothesis import strategies as st
 
 from tool_approvals.kernel.calls import (
     CLIENT_CAPABILITIES_META_KEY,
-    MAX_JSON_DEPTH,
     TASKS_EXTENSION,
     CallIdentity,
     CallRejected,
@@ -23,6 +23,7 @@ from tool_approvals.kernel.calls import (
     read_rpc_message,
     shown_digest,
 )
+from tool_approvals.kernel.json_text import MAX_JSON_DEPTH
 from tool_approvals.kernel.names import Principal, RequirementName, ServerName, ToolName
 from tool_approvals.kernel.words import AgentWords
 
@@ -220,19 +221,7 @@ def test_declares_tasks_reads_the_client_capabilities_extension(meta: object, de
     assert declares_tasks(meta) is declares
 
 
-def test_parse_call_cuts_what_declares_tasks_declares_and_refuses_a_meta_that_is_no_object() -> None:
-    declarations: list[object] = [{TASKS_EXTENSION: {}}, [TASKS_EXTENSION]]
-    for extensions in declarations:
-        meta: dict[str, object] = {CLIENT_CAPABILITIES_META_KEY: {"extensions": extensions}}
-        assert declares_tasks(meta)
-        parsed = parse_call(PRINCIPAL, SERVER, json.dumps({"name": "t", "_meta": meta}).encode())
-        assert isinstance(parsed, ParsedCall), parsed
-        assert parsed.forward_params is not None
-        assert not declares_tasks(json.loads(parsed.forward_params)["_meta"])
-    assert parse_call(PRINCIPAL, SERVER, b'{"name":"t","_meta":[]}') == CallRejected(RejectReason.MALFORMED)
-
-
-IDENTITY = CallIdentity(PRINCIPAL, SERVER, ToolName("delete_file"), b'{"path":"/tmp/x"}')
+IDENTITY = CallIdentity(PRINCIPAL, SERVER, ToolName("delete_file"), b'{"path":"/tmp/x"}', b'{"task":{}}')
 HUMAN = RequirementName("human")
 
 
@@ -242,7 +231,9 @@ def _field(data: bytes) -> bytes:
 
 def test_the_shown_digest_is_the_length_prefixed_encoding() -> None:
     # The digest is a contract between the services that show a call and those that check an answer to it.
-    identity_part = b"".join(_field(part) for part in (b"agent-1", b"tools", b"delete_file", b'{"path":"/tmp/x"}'))
+    identity_part = b"".join(
+        _field(part) for part in (b"agent-1", b"tools", b"delete_file", b'{"path":"/tmp/x"}', b'{"task":{}}')
+    )
     words = AgentWords("tidy up", None)
     expected = hashlib.sha256(identity_part + b"\x01" + b"\x01" + _field(b"tidy up") + b"\x00" + _field(b"human"))
     assert shown_digest(IDENTITY, words, HUMAN) == expected.digest()
@@ -259,8 +250,10 @@ def test_everything_shown_changes_the_digest() -> None:
         shown_digest(IDENTITY, AgentWords("b", "a"), HUMAN),
         shown_digest(IDENTITY, AgentWords("ab", None), HUMAN),
         shown_digest(IDENTITY, None, RequirementName("other")),
-        shown_digest(CallIdentity(PRINCIPAL, SERVER, ToolName("delete_file"), b"{}"), None, HUMAN),
-        shown_digest(CallIdentity(Principal("agent-2"), SERVER, ToolName("delete_file"), b"{}"), None, HUMAN),
+        shown_digest(CallIdentity(PRINCIPAL, SERVER, ToolName("delete_file"), b"{}", b""), None, HUMAN),
+        shown_digest(replace(IDENTITY, other_params_json=b'{"task":{"ttl":1}}'), None, HUMAN),
+        shown_digest(replace(IDENTITY, other_params_json=b""), None, HUMAN),
+        shown_digest(CallIdentity(Principal("agent-2"), SERVER, ToolName("delete_file"), b"{}", b""), None, HUMAN),
     ]
     assert len(set(variants)) == len(variants)
     assert shown_digest(IDENTITY, AgentWords("a", "b"), HUMAN) == variants[4]

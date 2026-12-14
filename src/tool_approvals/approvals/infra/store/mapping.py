@@ -1,6 +1,6 @@
 """`Approval` and `Wait` mapped imperatively onto the tables, without changing the domain classes.
 
-- `call` is a composite of four columns; the columns the domain does not name (fingerprint, the requirement
+- `call` is a composite of five columns; the columns the domain does not name (fingerprint, the requirement
   snapshot, the words, the answer and the audit columns) are mapped under `_`-prefixed names.
 - `version_id_col` with the domain's own version: every UPDATE and DELETE is conditional on the version read, so
   a lost race raises (optimistic lock) instead of overwriting.
@@ -121,7 +121,7 @@ mapper_registry.map_imperatively(
     approvals,
     properties={
         "ticket": _a.ticket,
-        "call": composite(CallIdentity, _a.principal, _a.server, _a.tool, _a.arguments_json),
+        "call": composite(CallIdentity, _a.principal, _a.server, _a.tool, _a.arguments_json, _a.other_params_json),
         "state": _a.state,
         "answer_deadline": _a.answer_deadline,
         "use_deadline": _a.use_deadline,

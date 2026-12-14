@@ -1,15 +1,16 @@
-"""The golden cases: one call, what Approvals answers, and the verdict every mapping must agree on. A call whose
-client capabilities need a cut (the Tasks extension, or a capability outside the allowlist) has two verdicts, one per
-gateway capability (`GatewayContext.replaces_params`): with it, the call is decided on its identity, and the cut
-params are what Approvals gets and what the gateway forwards; without it, TASK_REQUESTED before policy."""
+"""The golden cases: one call, what Approvals answers, and the verdict every mapping must agree on. Approvals always
+gets the params as received. A call the operator's capability filter cuts has two verdicts, one per gateway capability
+(`GatewayContext.replaces_params`): with it, the call is decided on its identity and a pass names the filtered params;
+without it, CapabilitiesRefused before policy. With no filter configured every call goes on as received."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Final
 
-from tests.gate.harness import DEPLOY_WHITELISTS, PRINCIPAL, REVIEWED, SERVER
-from tool_approvals.gate.core.check import CheckVerdict, Pass, Pending, Unavailable
+from tests.gate.harness import DEPLOY_WHITELISTS, PRINCIPAL, REVIEWED, ROUTE, SERVER
+from tool_approvals.gate.core.check import CapabilitiesRefused, CheckVerdict, Pass, Pending, Unavailable
 from tool_approvals.kernel.calls import MAX_PARAMS_BYTES, RejectReason
+from tool_approvals.kernel.capabilities import CapabilityFilter, CutNames, NameFilter
 from tool_approvals.kernel.names import Principal, ServerName, Ticket
 from tool_approvals.kernel.requests import (
     CallRef,
@@ -30,7 +31,6 @@ GATED: Final = b'{ "name" : "delete_file",  "arguments" : {"path": "/srv/a.txt",
 FREE: Final = b'{"name":"read_file","arguments":{"path":"/srv/a.txt"}}'
 GHOSTLY: Final = b'{"name":"ghost_tool"}'
 _CAPABILITIES: Final = b'"io.modelcontextprotocol/clientCapabilities"'
-_CAPS_NUL: Final = b'"io.modelcontextprotocol/clientCapabilities\\u0000"'
 
 
 def _with_meta(tool: bytes, meta: bytes) -> bytes:
@@ -49,7 +49,9 @@ def _declaring(tool: bytes, extensions: bytes) -> bytes:
     return _with_capabilities(tool, b'{"extensions":' + extensions + b"}")
 
 
+TASKS: Final = "io.modelcontextprotocol/tasks"
 _TASKS_OBJECT: Final = b'{"io.modelcontextprotocol/tasks":{}}'
+DENY_TASKS: Final = CapabilityFilter(None, NameFilter(frozenset({TASKS}), allow=False))
 DECLARING_GATED: Final = _declaring(b"delete_file", _TASKS_OBJECT)
 DECLARING_FREE: Final = _declaring(b"read_file", _TASKS_OBJECT)
 CUT_GATED: Final = _declaring(b"delete_file", b"{}")
@@ -68,27 +70,26 @@ class Case:
     asked: tuple[str, ...] = ()  # the Approvals methods the gate calls, in order, each with REVIEWED and the bytes
     delay: timedelta = field(default=timedelta(0))
     budget: timedelta = field(default=timedelta(seconds=5))
-    sent: bytes | None = None  # the params Approvals gets, when not `params`: a declaring call's cut params
-    # Through a gateway that cannot replace params, when that differs: a declaring call is TASK_REQUESTED, asking
-    # neither policy nor Approvals.
-    unreplaced: CheckVerdict | None = None
+    capability_filter: CapabilityFilter | None = None  # the operator's; None: nothing is filtered
+    # What the filter cuts, when it cuts something: through a gateway that cannot replace params the call is refused,
+    # naming these, asking neither policy nor Approvals.
+    cut: CutNames | None = None
     principal: Principal = PRINCIPAL  # who makes the call, as every mapping attests it
     server: ServerName = SERVER  # the server the call is routed to
+    # The whole JSON-RPC message is refused before its params are read, so a mapping handed the body (ext_authz)
+    # answers no id.
+    unreadable: bool = False
 
 
 def expected(case: Case, *, replaces_params: bool) -> CheckVerdict:
     """The verdict through a mapping that can, or cannot, replace params."""
-    return case.expected if replaces_params or case.unreplaced is None else case.unreplaced
+    return case.expected if replaces_params or case.cut is None else CapabilitiesRefused(case.cut)
 
 
 def approvals_calls(case: Case, *, replaces_params: bool) -> list[tuple[str, object]]:
-    if not replaces_params and case.unreplaced is not None:
+    if not replaces_params and case.cut is not None:
         return []
-    sent = case.params if case.sent is None else case.sent
-    return [(method, (CallRef(case.principal, case.server, sent), REVIEWED)) for method in case.asked]
-
-
-_UNREPLACEABLE: Final = Rejected(RejectReason.TASK_REQUESTED)
+    return [(method, (CallRef(case.principal, case.server, case.params), REVIEWED)) for method in case.asked]
 
 
 def _deploy(arguments: bytes | None, tool: bytes = b"deploy") -> bytes:
@@ -138,7 +139,195 @@ EXEMPTION_CASES: Final = (
     _not_exempted("1 for true", _deploy(b'{"mode":"plan","verbose":1}')),
     _not_exempted("null", _deploy(b'{"mode":null}')),
     _not_exempted("a tool the rule does not list", _deploy(b'{"mode":"dry-run"}', b"deploy2"), ()),
+    # A whitelist has no way to name a params field beside the arguments, so a call carrying one fits none.
+    *(
+        _not_exempted(f"{what} beside exempt arguments", b'{"name":"deploy","arguments":{"mode":"dry-run"},' + rest)
+        for what, rest in (
+            ("inputResponses", b'"inputResponses":{"q":1}}'),
+            ("requestState", b'"requestState":"s"}'),
+            ("task", b'"task":{}}'),
+        )
+    ),
+    _not_exempted("a task and no arguments", b'{"name":"deploy","task":{}}'),
     _not_exempted("a server the rule does not list", _deploy(b'{"mode":"dry-run"}'), (), ServerName("files2")),
+)
+
+
+def _gated(name: str, params: bytes) -> "Case":
+    """A gated call nobody has answered yet."""
+    return Case(
+        name,
+        params,
+        Pending(TICKET),
+        claim=(NotApproved(),),
+        request=(Ticketed(TICKET),),
+        asked=("claim", "request"),
+    )
+
+
+def _other(tool: bytes, member: bytes) -> bytes:
+    """A call to `tool` with one more top-level member (its exact bytes)."""
+    return b'{"name":"' + tool + b'", ' + member + b' , "arguments":{}}'
+
+
+# The gate does not act on what it does not know: a capability, an extension or a params field it has no word for goes
+# on as received, and an approver is asked about the whole of it.
+UNKNOWN_CASES: Final = (
+    Case("an ungated call declaring Tasks", DECLARING_FREE, Pass()),
+    *(
+        Case(f"an ungated call with capabilities: {what}", params, Pass())
+        for what, params in (
+            ("Tasks in the list form", _declaring(b"read_file", b'["io.modelcontextprotocol/tasks"]')),
+            ("the 2025-11-25 tasks", _with_capabilities(b"read_file", b'{"tasks":{"requests":{}}}')),
+            ("vendor", _with_capabilities(b"read_file", b'{"vendor":{"x":[1]},"Extensions":[]}')),
+            ("experimental", _with_capabilities(b"read_file", b'{"experimental":{"tasks":1}}')),
+        )
+    ),
+    _gated("a gated call declaring Tasks, no yes yet", DECLARING_GATED),
+    Case("a gated call declaring Tasks, a yes held", DECLARING_GATED, Pass(), claim=(Claimed(),), asked=("claim",)),
+    *(
+        Case(f"an ungated call with {what}", _other(b"read_file", member), Pass())
+        for what, member in (
+            ("a task", b'"task":{"ttl":1}'),
+            ("inputResponses and requestState", b'"inputResponses":{"q":{"v":1.50}},"requestState":"s"'),
+            ("an unknown field, a string", b'"vendorField":"x"'),
+            ("an unknown field, a list", b'"vendorField" : [1, {"a":null}]'),
+            ("an unknown field, null", b'"vendorField":null'),
+        )
+    ),
+    _gated("a gated call with a task", _other(b"delete_file", b'"task":{"ttl":1}')),
+    Case(
+        "a gated call with a task, a yes held",
+        _other(b"delete_file", b'"task":{"ttl":1}'),
+        Pass(),
+        claim=(Claimed(),),
+        asked=("claim",),
+    ),
+    *(
+        Case(f"malformed: {what}", params, Rejected(RejectReason.MALFORMED), unreadable=True)
+        for what, params in (
+            ("another member twice", _other(b"read_file", b'"x":1,"x":1')),
+            ("another member twice, once escaped", _other(b"read_file", b'"task":{},"t\\u0061sk":{}')),
+            ("another member 33 levels deep", _other(b"read_file", b'"x":' + b"[" * 32 + b"]" * 32)),
+        )
+    ),
+    *(
+        Case(f"malformed: {what}", params, Rejected(RejectReason.MALFORMED))
+        for what, params in (
+            ("a NUL in another member", _other(b"read_file", b'"x":["\\u0000"]')),
+            ("a lone surrogate in another member", _other(b"read_file", b'"x":{"\\ud800":1}')),
+            ("a NUL in _meta", _with_meta(b"read_file", b'{"progressToken":"p\\u0000"}')),
+            ("a lone surrogate in _meta", _declaring(b"read_file", b'{"io.modelcontextprotocol/tasks\\udc80":{}}')),
+            ("_meta a string", b'{"name":"read_file","_meta":"tasks"}'),
+            ("_meta an array", b'{"name":"read_file","_meta":[]}'),
+        )
+    ),
+)
+
+
+def _filtered(what: str, rule: CapabilityFilter, sent: bytes, left: bytes, cut: CutNames) -> "Case":
+    """An ungated call whose client capabilities `sent` the filter leaves as `left`."""
+    return Case(
+        f"filtered: {what}",
+        _with_capabilities(b"read_file", sent),
+        Pass(params=_with_capabilities(b"read_file", left)),
+        capability_filter=rule,
+        cut=cut,
+    )
+
+
+def _denying(*names: str) -> CapabilityFilter:
+    return CapabilityFilter(NameFilter(frozenset(names), allow=False), None)
+
+
+_CUT_TASKS: Final = CutNames((), (TASKS,))
+
+# The optional capability filter: cut where the gateway can forward other params, refused before policy where it cannot.
+FILTER_CASES: Final = (
+    Case(
+        "filtered: an ungated call declaring a denied extension",
+        DECLARING_FREE,
+        Pass(params=CUT_FREE),
+        capability_filter=DENY_TASKS,
+        cut=_CUT_TASKS,
+    ),
+    replace(
+        _gated("filtered: a gated call, no yes yet", DECLARING_GATED), capability_filter=DENY_TASKS, cut=_CUT_TASKS
+    ),
+    Case(
+        "filtered: a gated call, a yes held",
+        DECLARING_GATED,
+        Pass(params=CUT_GATED),
+        claim=(Claimed(),),
+        asked=("claim",),
+        capability_filter=DENY_TASKS,
+        cut=_CUT_TASKS,
+    ),
+    _filtered(
+        "an escaped key, the middle member",
+        DENY_TASKS,
+        b'{"extensions":{"a/b":1, "io.modelcontextprotocol\\/t\\u0061sks":{"x":[]}, "c/d":{}}}',
+        b'{"extensions":{"a/b":1, "c/d":{}}}',
+        _CUT_TASKS,
+    ),
+    _filtered(
+        "the list form, twice, once escaped",
+        DENY_TASKS,
+        b'{"extensions":["io.modelcontextprotocol/tasks", "a/b", "io.modelcontextprotocol\\/tasks"]}',
+        b'{"extensions":["a/b"]}',
+        _CUT_TASKS,
+    ),
+    _filtered(
+        "one denied capability, an unknown one kept",
+        _denying("sampling"),
+        b'{"sampling":{}, "vendor":1}',
+        b'{"vendor":1}',
+        CutNames(("sampling",), ()),
+    ),
+    _filtered(
+        "an allow list",
+        CapabilityFilter(NameFilter(frozenset({"elicitation", "extensions"}), allow=True), None),
+        b'{"elicitation":{}, "vendor":1, "Extensions":["x"], "extensions":{"a/b":1}}',
+        b'{"elicitation":{}, "extensions":{"a/b":1}}',
+        CutNames(("vendor", "Extensions"), ()),
+    ),
+    _filtered(
+        "no extension allowed",
+        CapabilityFilter(None, NameFilter(frozenset(), allow=True)),
+        b'{"extensions":{"a/b":1,"c/d":2}}',
+        b'{"extensions":{}}',
+        CutNames((), ("a/b", "c/d")),
+    ),
+    _filtered(
+        "the extensions member denied beside an extensions list",
+        replace(DENY_TASKS, capabilities=NameFilter(frozenset({"extensions"}), allow=False)),
+        b'{"extensions":{"io.modelcontextprotocol/tasks":{}}, "roots":{}}',
+        b'{"roots":{}}',
+        CutNames(("extensions",), ()),
+    ),
+    *(
+        Case(f"filtered, nothing to cut: {what}", params, Pass(), capability_filter=DENY_TASKS)
+        for what, params in (
+            ("no client capabilities", FREE),
+            ("another extension", _declaring(b"read_file", b'{"io.example/x":{}}')),
+            ("the denied id in another case", _declaring(b"read_file", b'{"io.modelcontextprotocol/Tasks":{}}')),
+            ("the denied id with a space", _declaring(b"read_file", b'["io.modelcontextprotocol/ tasks"]')),
+        )
+    ),
+    Case(
+        "filtered: malformed params are refused as such",
+        _declaring(b"read_file", b'["io.modelcontextprotocol/tasks","\\u0000"]'),
+        Rejected(RejectReason.MALFORMED),
+        capability_filter=DENY_TASKS,
+    ),
+    # The wait route is neither parsed nor filtered, whatever it carries.
+    Case(
+        "the wait route, carrying a denied extension",
+        DECLARING_GATED,
+        Pass(attested=PRINCIPAL),
+        server=ROUTE.server,
+        capability_filter=DENY_TASKS,
+    ),
 )
 
 
@@ -168,124 +357,7 @@ CASES: Final = (
         request=(Refused(None),),
         asked=("claim", "request"),
     ),
-    Case("malformed params", b'{"name":"delete_file","extra":1}', Rejected(RejectReason.MALFORMED)),
-    Case("a task asked for", b'{"name":"delete_file","task":{}}', Rejected(RejectReason.TASK_REQUESTED)),
-    # The capability declaration alone, as a client that declares Tasks on every call sends it: cut out where the
-    # gateway can forward other params, refused before policy where it cannot.
-    Case("an ungated call declaring Tasks", DECLARING_FREE, Pass(params=CUT_FREE), unreplaced=_UNREPLACEABLE),
-    Case(
-        "a gated call declaring Tasks, no yes yet",
-        DECLARING_GATED,
-        Pending(TICKET),
-        claim=(NotApproved(),),
-        request=(Ticketed(TICKET),),
-        asked=("claim", "request"),
-        sent=CUT_GATED,
-        unreplaced=_UNREPLACEABLE,
-    ),
-    Case(
-        "a gated call declaring Tasks, a yes held for it without the declaration",
-        DECLARING_GATED,
-        Pass(params=CUT_GATED),
-        claim=(Claimed(),),
-        asked=("claim",),
-        sent=CUT_GATED,
-        unreplaced=_UNREPLACEABLE,
-    ),
-    Case(
-        "the declaration under an escaped key, among other extensions",
-        _declaring(b"read_file", b'{"a/b":1, "io.modelcontextprotocol\\/t\\u0061sks":{"x":[]}, "c/d":{}}'),
-        Pass(params=_declaring(b"read_file", b'{"a/b":1, "c/d":{}}')),
-        unreplaced=_UNREPLACEABLE,
-    ),
-    Case(
-        "the declaration in the list form, twice, once escaped",
-        _declaring(b"read_file", b'["io.modelcontextprotocol/tasks", "a/b", "io.modelcontextprotocol\\/tasks"]'),
-        Pass(params=_declaring(b"read_file", b'["a/b"]')),
-        unreplaced=_UNREPLACEABLE,
-    ),
-    # The capabilities rebuilt from the allowlist: every member whose key is not exactly a capability the protocol
-    # defines is cut, `Extensions` and `tasks` included.
-    Case(
-        "Extensions beside extensions, each naming the Tasks id",
-        _with_capabilities(
-            b"read_file",
-            b'{"extensions":{"io.modelcontextprotocol/tasks":{}},"Extensions":["io.modelcontextprotocol/tasks"]}',
-        ),
-        Pass(params=_with_capabilities(b"read_file", b'{"extensions":{}}')),
-        unreplaced=_UNREPLACEABLE,
-    ),
-    *(
-        Case(
-            f"a capability outside the allowlist, {what}",
-            _with_capabilities(b"read_file", capabilities),
-            Pass(params=_with_capabilities(b"read_file", rebuilt)),
-            unreplaced=_UNREPLACEABLE,
-        )
-        for what, capabilities, rebuilt in (
-            ("tasks, first member", b'{"tasks":{"requests":{}}, "roots":{}}', b'{"roots":{}}'),
-            ("vendor, middle member", b'{"roots":{}, "vendor":1, "sampling":{}}', b'{"roots":{}, "sampling":{}}'),
-            ("vendor, last member", b'{"roots":{}, "vendor":{"x":[1]}}', b'{"roots":{}}'),
-            ("vendor, only member", b'{ "vendor":{} }', b"{  }"),
-        )
-    ),
-    # Nothing to cut: the call reaches the server as received, through every mapping.
-    *(
-        Case(f"nothing to cut: {what}", params, Pass())
-        for what, params in (
-            (
-                "only allowlisted capabilities",
-                _with_capabilities(
-                    b"read_file",
-                    b'{"elicitation":{},"experimental":{"tasks":1},"extensions":{"io.example/x":{}},'
-                    b'"roots":{"listChanged":true},"sampling":{}}',
-                ),
-            ),
-            (
-                "the capabilities key in another case, an open _meta key",
-                _with_meta(
-                    b"read_file",
-                    b'{"IO.modelcontextprotocol/clientCapabilities":{"extensions":["io.modelcontextprotocol/tasks"]}}',
-                ),
-            ),
-            ("the Tasks id in another case", _declaring(b"read_file", b'{"io.modelcontextprotocol/Tasks":{}}')),
-            ("the Tasks id with a space", _declaring(b"read_file", b'["io.modelcontextprotocol/ tasks"]')),
-            (
-                "the Tasks id with a division slash",
-                _declaring(b"read_file", '{"io.modelcontextprotocol\u2215tasks":{}}'.encode()),
-            ),
-        )
-    ),
-    # A NUL or a lone surrogate anywhere in `_meta`: a reader that ends a string at its NUL, or drops a lone
-    # surrogate, could read a key the gate never saw.
-    *(
-        Case(f"{what} in _meta", params, Rejected(RejectReason.MALFORMED))
-        for what, params in (
-            ("a NUL in a progress token", _with_meta(b"read_file", b'{"progressToken":"p\\u0000"}')),
-            ("a lone surrogate in a progress token", _with_meta(b"read_file", b'{"progressToken":"\\ud800"}')),
-            (
-                "a NUL in an experimental key",
-                _with_capabilities(b"read_file", b'{"experimental":{"k\\u0000":1}}'),
-            ),
-            ("a NUL in an extension id", _declaring(b"read_file", b'["io.modelcontextprotocol/tasks\\u0000"]')),
-            (
-                "a lone surrogate in an extension id",
-                _declaring(b"read_file", b'{"io.modelcontextprotocol/tasks\\udc80":{}}'),
-            ),
-            (
-                "a NUL in a path key",
-                b'{"name":"read_file","_meta":{' + _CAPS_NUL + b':{"extensions":["io.modelcontextprotocol/tasks"]}}}',
-            ),
-            (
-                "a lone surrogate in a path key",
-                b'{"name":"read_file","_meta":{'
-                + _CAPABILITIES
-                + b':{"extensions\\ud800":["io.modelcontextprotocol/tasks"]}}}',
-            ),
-        )
-    ),
-    Case("_meta a string", b'{"name":"read_file","_meta":"tasks"}', Rejected(RejectReason.MALFORMED)),
-    Case("_meta an array", b'{"name":"read_file","_meta":[]}', Rejected(RejectReason.MALFORMED)),
+    Case("malformed params", b'{"name":"delete_file","arguments":1}', Rejected(RejectReason.MALFORMED)),
     Case(
         "params too large",
         b'{"name":"delete_file","arguments":{"a":"' + b"x" * MAX_PARAMS_BYTES + b'"}}',
@@ -326,5 +398,7 @@ CASES: Final = (
         delay=timedelta(seconds=3),
         budget=timedelta(milliseconds=300),
     ),
+    *UNKNOWN_CASES,
+    *FILTER_CASES,
     *EXEMPTION_CASES,
 )

@@ -52,6 +52,7 @@ COMPOSE_FILE: Final = Path(__file__).with_name("compose.yaml")
 PORTS_FILE: Final = "ports.yaml"  # under E2E_DIR: the compose file over COMPOSE_FILE that publishes PUBLISHED
 TOOL_SERVERS: Final = ("files", "notes")  # echo tool routes behind both gateways
 WAIT_SERVER: Final = "approvals-wait"  # wait_route.server
+FILTERED_EXTENSION: Final = "io.example/filtered"  # the one extension gate.client_capabilities denies
 PRINCIPAL_HEADER: Final = "x-approvals-principal"
 PRINCIPAL_KEY: Final = "principal"  # gate.ext_mcp.principal_key
 SERVER_KEY: Final = "server"  # gate.ext_authz.server_key
@@ -120,6 +121,7 @@ class StoredApproval:
     server: str
     tool: str
     arguments_json: bytes
+    other_params_json: bytes
     state: str
 
 
@@ -388,6 +390,7 @@ def _service_config(
         "gate": {
             "listeners": {"health": health},
             "drain": DRAIN,
+            "client_capabilities": {"extensions": {"deny": [FILTERED_EXTENSION]}},
             "approvals": {
                 "address": f"dns:///approvals:{APPROVALS_REQUESTS_PORT}",
                 "ca": "/e2e/tls/ca.pem",
@@ -545,13 +548,14 @@ class _PostgresStore:
     async def approval(self, ticket: str) -> StoredApproval | None:
         async with await psycopg.AsyncConnection.connect(self._dsn) as connection:
             cursor = await connection.execute(
-                "SELECT ticket, principal, server, tool, arguments_json, state::text FROM approvals WHERE ticket = %s",
+                "SELECT ticket, principal, server, tool, arguments_json, other_params_json, state::text "
+                "FROM approvals WHERE ticket = %s",
                 (ticket,),
             )
             row = await cursor.fetchone()
         if row is None:
             return None
-        return StoredApproval(row[0], row[1], row[2], row[3], bytes(row[4]), row[5])
+        return StoredApproval(row[0], row[1], row[2], row[3], bytes(row[4]), bytes(row[5]), row[6])
 
     async def tickets(self, principal: str) -> list[str]:
         async with await psycopg.AsyncConnection.connect(self._dsn) as connection:

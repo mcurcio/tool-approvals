@@ -157,14 +157,16 @@ def review_response(  # noqa: PLR0913 (one field each of what a surface reviews)
     answer_deadline: datetime,
     digest: Digest,
 ) -> answers_pb2.ReviewResponse:
-    """What a surface shows for one Approval: the call with its exact argument bytes, the agent's words as given,
-    the effective requirement, the state (by its value, STATES), the answer deadline and the digest to send back."""
+    """What a surface shows for one Approval: the call with its exact argument bytes and its other params, the agent's
+    words as given, the effective requirement, the state (by its value, STATES), the answer deadline and the digest to
+    send back."""
     detail = answers_pb2.ApprovalDetail(
         ticket=ticket,
         principal=call.principal,
         server=call.server,
         tool=call.tool,
         arguments=call.arguments_json,
+        other_params=call.other_params_json,
         requirement=requirement_message(effective),
         state=STATES[state],
         digest=digest,

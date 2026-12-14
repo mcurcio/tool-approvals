@@ -25,10 +25,12 @@ POST /approvals/T  (approve | refuse, optional comment, the shown digest, the fo
    `acr_values` (every `acr` of the requirement's minimum level, space-separated) and `max_age` (its
    `max_sign_in_age` in seconds). A sign-in that asked for the requirement and still falls short is refused, never
    asked for again in a loop.
-3. **Review.** The page shows the principal, server, tool and arguments, the agent's words (marked as not
+3. **Review.** The page shows the principal, server, tool and arguments, any other parameters, the agent's words (marked as not
    verified), the requirement, the answer deadline and the state. The arguments appear twice: the exact bytes the
    approval covers (what counts), and the same value re-rendered as indented JSON with sorted keys, so escapes or
-   layout in the bytes cannot hide what the value is. Everything the agent supplied is escaped text; control and
+   layout in the bytes cannot hide what the value is. When the call has other top-level params fields (`task`,
+   `inputResponses`, `requestState` or any the gate does not know; never `_meta`), two more blocks show them the same
+   two ways under "Other parameters, as sent (the approval covers these too)". Everything the agent supplied is escaped text; control and
    direction-changing characters, and a combining mark at the start of a line or after whitespace, are shown as
    visible escapes. The review and the answer are sent with `Cache-Control: no-store`.
 4. **Answer.** Approve or refuse, with an optional comment; on a refusal the agent reads it as a quotation. The form carries

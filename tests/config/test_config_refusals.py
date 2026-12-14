@@ -196,8 +196,10 @@ _EXEMPTING: Mapping[str, Any] = {
         {"gate.policy.rules.0.tool": {"regex": ".*"}},
         # Some listed pairs left to the rule itself: it can apply, so it loads.
         {"gate.policy.rules.3.server": ["files"], "gate.policy.rules.3.tool": ["delete_a", "deploy"]},
+        # Names are exact: one spelled in capitals is another argument.
+        {"gate.policy.rules.3.no_approval_when.0.arguments.MODE": {"values": ["plan"]}},
     ],
-    ids=["as written", "server regex", "broad regex elsewhere", "partly decided"],
+    ids=["as written", "server regex", "broad regex elsewhere", "partly decided", "mode and MODE"],
 )
 def test_an_exempting_rule_loads(changes: Mapping[str, Any], tmp_path: Path) -> None:
     case = {"set": {"gate.policy.rules.3": copy.deepcopy(dict(_EXEMPTING)), **changes}}

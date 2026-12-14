@@ -39,13 +39,25 @@ class GatewayUnderTest(Protocol):
         *,
         headers: Mapping[str, str] | None = None,
         meta: Mapping[str, object] | None = None,
+        other: Mapping[str, object] | None = None,
     ) -> CallOutcome:
-        """A tools/call as `principal` (authenticated the gateway's way), `arguments_json` sent byte for byte."""
+        """A tools/call as `principal` (authenticated the gateway's way), `arguments_json` sent byte for byte, with
+        `other` as further top-level params."""
         ...
 
     async def raw(self, principal: str, method: Literal["GET", "POST", "DELETE"], body: bytes | None) -> RawOutcome:
         """One HTTP request to the gateway's MCP route, as `principal`."""
         ...
+
+
+def params_json(
+    tool: str, arguments_json: bytes, meta: Mapping[str, object] | None, other: Mapping[str, object] | None
+) -> bytes:
+    """A tools/call's params, `arguments_json` in them byte for byte."""
+    params = b'{"name":' + json.dumps(tool).encode() + b',"arguments":' + arguments_json
+    for name, value in {**(other or {}), **({} if meta is None else {"_meta": meta})}.items():
+        params += b"," + json.dumps(name).encode() + b":" + json.dumps(value).encode()
+    return params + b"}"
 
 
 class CheckApiGateway:
@@ -73,10 +85,12 @@ class CheckApiGateway:
         self._received = received
 
     async def check(
-        self, principal: str, server: str, params: bytes, *, with_bearer: bool = True
+        self, principal: str, server: str, params: bytes, *, with_bearer: bool = True, replaces_params: bool = False
     ) -> check_pb2.CheckResponse | None:
         """The gate's answer to one CheckRequest, as this caller sends it."""
-        request = check_pb2.CheckRequest(principal=principal, server=server, params=params)
+        request = check_pb2.CheckRequest(
+            principal=principal, server=server, params=params, replaces_params=replaces_params
+        )
         return await self._ask(request, with_bearer)
 
     async def call(  # noqa: PLR0913 (the frozen page's signature)
@@ -88,12 +102,10 @@ class CheckApiGateway:
         *,
         headers: Mapping[str, str] | None = None,
         meta: Mapping[str, object] | None = None,
+        other: Mapping[str, object] | None = None,
     ) -> CallOutcome:
         """`headers` are the agent's to the caller; the Check API carries none, so none reach the gate."""
-        params = b'{"name":' + json.dumps(tool).encode() + b',"arguments":' + arguments_json
-        if meta is not None:
-            params += b',"_meta":' + json.dumps(meta).encode()
-        params += b"}"
+        params = params_json(tool, arguments_json, meta, other)
         before = self._received()
         answer = await self.check(principal, server, params)
         if answer is None:

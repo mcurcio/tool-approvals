@@ -14,6 +14,12 @@
 <pre>{{ arguments | visible }}</pre>
 <h2>Arguments, re-rendered (indented, keys sorted)</h2>
 <pre>{{ rerendered | visible }}</pre>
+{% if other_params %}
+<h2>Other parameters, as sent (the approval covers these too)</h2>
+<pre>{{ other_params | visible }}</pre>
+<h2>Other parameters, re-rendered (indented, keys sorted)</h2>
+<pre>{{ other_params_rerendered | visible }}</pre>
+{% endif %}
 {% if detail.words %}
 <h2>The agent's own words (not verified)</h2>
 <dl>
