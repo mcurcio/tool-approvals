@@ -1,3 +1,37 @@
+## [0.9.0](https://github.com/mcurcio/tool-approvals/compare/v0.8.1...v0.9.0) (2026-12-14)
+
+### ⚠ BREAKING CHANGES
+
+* call fingerprints cover a fifth field, so a yes not yet spent
+when the gate is upgraded is asked for again. REASON_TASK_REQUESTED is no
+longer sent. Agents are told to repeat a call "with the same parameters"; the
+Claude Code plugin must be updated together with the gate to recognise it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+* Check API field 4 (gateway_attributes) is removed, its
+number and name reserved; a JSON body sending gatewayAttributes is 400.
+Config keys gate.policy.rules[].principal, rules[].attributes,
+gate.ext_mcp.attributes and gate.ext_authz.attributes are refused as
+unknown. A method that resembles tools/call is no longer refused. CI lets
+this one release through buf breaking with a one-time exception.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+### Features
+
+* **gate:** cut a Tasks declaration out of a gated call instead of refusing it ([29e3696](https://github.com/mcurcio/tool-approvals/commit/29e36966799dd6a3eb757f8977ad510f6ab023dc))
+* pass every params field inside the approval and filter capabilities only when configured ([7865bdc](https://github.com/mcurcio/tool-approvals/commit/7865bdca27d8b571b28ddbb9db19517f543f9911))
+* **policy:** exempt exact argument sets from a rule's approval with no_approval_when ([19a0c25](https://github.com/mcurcio/tool-approvals/commit/19a0c259d6ca21cbccd9d052810947a1b605883b))
+* **policy:** make exempting rules agent-neutral and refuse Tasks id lookalikes ([e0e32da](https://github.com/mcurcio/tool-approvals/commit/e0e32da89f542f71cb5f6f4c7e7d84cba5bef88f))
+* rules target tools; rebuild client capabilities by exact keys ([1808b53](https://github.com/mcurcio/tool-approvals/commit/1808b5326e524521614ced9bcb51d15956e9b896))
+
+### Bug Fixes
+
+* **config:** read character classes as RE2 does so no (?i) hides behind a range ([b2c0475](https://github.com/mcurcio/tool-approvals/commit/b2c0475e8bd35d56210b9efc3673f3d3c5e265a4))
+* **gate:** refuse a NUL or lone surrogate on the Tasks declaration path ([2ddfd9b](https://github.com/mcurcio/tool-approvals/commit/2ddfd9b19e2305794e4973b089f247a2691d2427))
+* **gate:** refuse name, arguments and _meta in another letter case; keep the Pending text whole ([1e6a7d8](https://github.com/mcurcio/tool-approvals/commit/1e6a7d81459af8dda2f4d4cf5c694498d7f943bc))
+* **plugin:** wait on a pending refusal that names exempt call forms ([f1987fd](https://github.com/mcurcio/tool-approvals/commit/f1987fdc091e15cbbea879f8a135547eba94c0e2))
+
 ## [0.8.1](https://github.com/mcurcio/tool-approvals/compare/v0.8.0...v0.8.1) (2026-12-01)
 
 ### Bug Fixes
