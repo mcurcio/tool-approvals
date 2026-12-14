@@ -141,6 +141,14 @@ def test_the_pending_text_fills_the_limit_and_never_passes_it() -> None:
     text = agent_text(Pending(Ticket("t"), (full, fits)), TOOL)
     assert text == PENDING + full_text + MORE_FORMS
     assert len(text) == MAX_PENDING_LENGTH
+    over, _ = _form("x" * (room - len(MORE_FORMS) + 1))
+    assert agent_text(Pending(Ticket("t"), (over, fits)), TOOL) == PENDING + MORE_FORMS
+
+
+def test_the_limit_is_under_the_length_claude_code_cuts_a_tool_error_at() -> None:
+    # Claude Code leaves a tool error of up to 11,024 UTF-16 units whole (read from release 2.1.296) and cuts the
+    # middle out of a longer one; its wait hook does not recognise a cut text, so the agent would never be woken.
+    assert MAX_PENDING_LENGTH <= 11_024
 
 
 def test_a_character_past_u_ffff_counts_twice_as_a_javascript_harness_counts_it() -> None:
