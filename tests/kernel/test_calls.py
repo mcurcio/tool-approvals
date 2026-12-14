@@ -2,6 +2,7 @@
 reader of a Tasks declaration."""
 
 import hashlib
+import itertools
 import json
 
 import pytest
@@ -143,9 +144,10 @@ def test_changing_any_argument_value_changes_the_identity(arguments: dict[str, o
 # ---- The other params: any other top-level member passes, inside the identity ----
 
 _OWN_KEYS = {"name", "arguments", "_meta"}
-# `inputResponses`, `requestState` and `task` are today's; any other key is a later revision's, or nobody's.
-other_keys = (st.sampled_from(["task", "inputResponses", "requestState", "Name", "_Meta"]) | texts).filter(
-    lambda key: key not in _OWN_KEYS
+# `inputResponses`, `requestState` and `task` are today's; any other key is a later revision's, or nobody's. One of the
+# call's own keys in another letter case is refused (test_an_own_key_in_another_letter_case_is_malformed).
+other_keys = (st.sampled_from(["task", "inputResponses", "requestState", "names", "meta"]) | texts).filter(
+    lambda key: key.casefold() not in _OWN_KEYS
 )
 others = st.dictionaries(other_keys, json_values, max_size=3)
 
@@ -170,8 +172,23 @@ def _identity(members: list[tuple[str, object]], ws: str = "") -> CallIdentity:
         pytest.param(b'{"t\\u0061sk":null,"name":"a"}', b'{"t\\u0061sk":null}', {"task": None}, id="an escaped key"),
         pytest.param(b'{"name":"a","x":[1, 2]}', b'{"x":[1, 2]}', {"x": [1, 2]}, id="an array"),
         pytest.param(b'{"name":"a","":false}', b'{"":false}', {"": False}, id="the empty key"),
-        # Keys are exact: another spelling of `name` is another field, shown to the approver like any other.
-        pytest.param(b'{"name":"a","Name":"b"}', b'{"Name":"b"}', {"Name": "b"}, id="Name beside name"),
+        # Only letter case is judged: any other near spelling is another field, shown to the approver like any other.
+        *(
+            pytest.param(f'{{"name":"a",{key}:1}}'.encode(), f"{{{key}:1}}".encode(), {json.loads(key): 1}, id=key)
+            for key in ('" name"', '"name "', '"na-me"', '"names"', '"meta"', '"_-meta"', '"__meta"', '"argument"')
+        ),
+        pytest.param(
+            '{"name":"a","\uff4e\uff41\uff4d\uff45":1}'.encode(),
+            '{"\uff4e\uff41\uff4d\uff45":1}'.encode(),
+            {"\uff4e\uff41\uff4d\uff45": 1},
+            id="fullwidth name",
+        ),
+        pytest.param(
+            b'{"name":"a","x":{"Name":1,"Arguments":{},"_META":2}}',
+            b'{"x":{"Name":1,"Arguments":{},"_META":2}}',
+            {"x": {"Name": 1, "Arguments": {}, "_META": 2}},
+            id="nested keys are not judged",
+        ),
     ],
 )
 def test_any_other_member_passes_as_its_exact_bytes(
@@ -181,6 +198,48 @@ def test_any_other_member_passes_as_its_exact_bytes(
     assert parsed.identity.tool == "a"
     assert parsed.identity.other_params_json == other_params_json
     assert parsed.other_params == other_params
+
+
+@pytest.mark.parametrize(
+    "key", ["Name", "NAME", "nAme", "N\\u0061me", "Arguments", "ARGUMENTS", "argument\u017f", "_Meta", "_META"]
+)
+@pytest.mark.parametrize(
+    "rest", ['"name":"a"', '"name":"a","arguments":{},"_meta":{}'], ids=["name alone", "all three"]
+)
+def test_an_own_key_in_another_letter_case_is_malformed(key: str, rest: str) -> None:
+    # A server that ignores letter case in field names could run this member in place of the one the gate judged.
+    for value in ('"b"', "{}"):
+        assert _rejected(f'{{{rest},"{key}":{value}}}'.encode()) is RejectReason.MALFORMED
+        assert _rejected(f'{{"{key}":{value},{rest}}}'.encode()) is RejectReason.MALFORMED
+
+
+def test_the_letter_case_rule_is_gos_simple_folding_and_nothing_wider() -> None:
+    """Go's encoding/json folds names by Unicode simple folding (src/encoding/json/fold.go): besides the two cases of
+    an ASCII letter, only U+017F folds to `s` and U+212A to `k`, which none of the three keys holds. So one character
+    in place of one to three of a key's is refused exactly when it is that letter's other case, or U+017F for `s`."""
+    # Every character any Python case mapping could take for ASCII text, and all of ASCII itself.
+    near = [
+        char
+        for char in map(chr, [*range(1, 0xD800), *range(0xE000, 0x110000)])
+        if any(mapped.isascii() for mapped in (char, char.casefold(), char.lower(), char.upper()))
+    ]
+    assert {"\u017f", "\u212a", "\u00df"} <= set(near)
+    for own in sorted(_OWN_KEYS):
+        for place, width in itertools.product(range(len(own)), (1, 2, 3)):
+            letters = own[place : place + width]
+            folded = {letters.swapcase(), *("\u017f" if letters == "s" else "")} if len(letters) == 1 else set()
+            for char in near:
+                key = own[:place] + char + own[place + width :]
+                if key in _OWN_KEYS:
+                    continue
+                params = json.dumps({"name": "a", key: 1}).encode()
+                refused = isinstance(parse_call(PRINCIPAL, SERVER, params), CallRejected)
+                assert refused == (char in folded), key
+
+
+def test_argument_keys_are_not_judged_by_letter_case() -> None:
+    parsed = _parsed(b'{"name":"a","arguments":{"Name":1,"name":2},"_meta":{"Name":1}}')
+    assert parsed.arguments == {"Name": 1, "name": 2}
 
 
 @given(members=params_members(), extra=others, ws=whitespace)

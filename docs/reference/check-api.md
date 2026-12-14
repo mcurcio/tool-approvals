@@ -108,7 +108,9 @@ message PassWithParams {
 kinds are added that way, without a breaking change.
 
 `agent_text` is the one wording of what the agent is told: show it to the agent as the refusal's message. Words a
-person wrote (a comment) appear in it only as a quoted JSON string. Replies, as the JSON binding writes them:
+person wrote (a comment) appear in it only as a quoted JSON string. The text of a `pending` is at most 10,000 characters
+(UTF-16 code units) so that an agent harness does not cut it: exempt call forms that do not fit are left out whole, and
+its last sentence then says that more exist. Replies, as the JSON binding writes them:
 
 ```json
 {"pass": {}}
@@ -137,11 +139,12 @@ something nobody approved; keep such inputs out of tools behind a requirement, o
 **Known limits of passing every field.** The gate passes params fields it does not know, so it does not go out of date
 with the next MCP revision. What that costs:
 
-- **A server that folds key names can be misled.** The gate reads `name` exactly. Params holding both `name` and `Name`
-  pass, with `Name` among the other params; a server whose JSON decoder matches names without regard to case (Go's
-  `encoding/json` does by default) could run the tool in `Name`, which the policy never judged. `Arguments` beside
-  `arguments` is the same: the server could run the tool with arguments the policy never judged. For a gated tool the
-  approver sees the extra field.
+- **Only letter case is judged, and only at the top level.** Params holding a field that is `name`, `arguments` or
+  `_meta` in another letter case (`Name`, `argument\u017f`) are `REASON_MALFORMED`, because a server whose JSON decoder
+  ignores letter case (Go's `encoding/json` does by default) could run it in place of the one the gate judged. Keys
+  inside `arguments`, `_meta` or any other field are not folded, and no other look-alike is refused: a server that takes
+  `Path` for `path`, or drops hyphens and underscores from names (`na-me`), can still read another call than the gate
+  did. For a gated tool the approver sees such a field; for an ungated one nobody is asked.
 - **Each round of a multi-round call asks again.** On `2026-07-28` a tool that needs input ends the first call, and the
   client sends it again with `inputResponses` and `requestState`: that is another call, with its own approval.
 - **`requestState` is opaque** to the approver. It and `inputResponses` are stored with the Approval and shown to its
@@ -155,11 +158,11 @@ The gate rejects, before any Approval exists:
 |---|---|
 | `REASON_TOO_LARGE` | `params` over 16384 bytes |
 | `REASON_CAPABILITY_FILTERED` | The operator's [capability filter](configuration.md#the-capability-filter-client_capabilities) does not let through something the call declares, and the request did not set `replaces_params`. `agent_text` names what to stop declaring. With it set, those names are cut out instead (`pass_with_params`) |
-| `REASON_MALFORMED` | Not UTF-8 JSON; not an object; a duplicate key at any depth; no `name` or an empty one; `arguments` not an object; `_meta` not an object; a NUL or a lone surrogate anywhere, in a key or a string at any depth; nesting deeper than 32; a number too large for a float; an empty principal or server; a principal that cannot be an HTTP header value (a control character, or a leading or trailing space) |
+| `REASON_MALFORMED` | Not UTF-8 JSON; not an object; a duplicate key at any depth; no `name` or an empty one; `arguments` not an object; `_meta` not an object; a top-level field that is `name`, `arguments` or `_meta` in another letter case; a NUL or a lone surrogate anywhere, in a key or a string at any depth; nesting deeper than 32; a number too large for a float; an empty principal or server; a principal that cannot be an HTTP header value (a control character, or a leading or trailing space) |
 
 `REASON_TASK_REQUESTED` is no longer sent; its number stays taken.
 
-Keys are compared exactly, after JSON unescaping, and never folded: `Extensions` or `io.modelcontextprotocol/Tasks`
+Every other key is compared exactly, after JSON unescaping, and never folded: `Extensions` or `io.modelcontextprotocol/Tasks`
 is another name, never refused or cut for resembling the real one.
 
 ## The wait, through your gateway

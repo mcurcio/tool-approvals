@@ -94,11 +94,12 @@ answer counts.
 - **One yes per exact call.** A yes is spent once; the next identical call needs a new Approval.
 - **No withdrawal.** An answer is final.
 - **Agent words** (a reason and a work reference) are quoted to the approver, never interpreted.
-- **Refused before an Approval exists:** a call that is malformed (a duplicate key, for one) or too large, or one
+- **Refused before an Approval exists:** a call that is malformed (for example a duplicate key, or a
+  field that is `name`, `arguments` or `_meta` in another letter case) or too large, or one
   declaring a client capability the operator filters where its gateway cannot cut it out
   ([which gateways can](core-tasks-exemptions.md#capability-not-a-rule)). The full list is in
-  [the Check API reference](../reference/check-api.md#what-one-approval-covers). A params field or a capability the
-  gate does not know is never a reason to refuse.
+  [the Check API reference](../reference/check-api.md#what-one-approval-covers). Any other
+  params field, or a capability, that the gate does not know is never a reason to refuse.
 - **Approval requirement** replaces a fixed "human" kind: groups, allowed surfaces, minimum assurance, sign-in age,
   deadlines.
 - **Policy sits outside the Approval domain** and answers only "no approval needed" or "requires X".

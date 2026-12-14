@@ -34,6 +34,7 @@ Verbatim, dated, tagged. Only R1 and R2 are requirements; everything else is gui
 | Guidance (params fields) | 2026-12-14 | "D": a `tools/call` may carry top-level params fields beyond `name`, `arguments` and `_meta`. Pass any such field, and include it in the call identity and in what the approver sees; only `_meta` stays out |
 | Guidance (filter, no rewrite) | 2026-12-14 | "A or C" (A: refuse the call and say which capability to drop; C: refuse the config at startup). How it is read: §7 answer 11 |
 | Guidance (advertisement) | 2026-12-14 | "yes", to: record editing the server's advertised capabilities as considered, not built |
+| Guidance (letter case) | 2026-12-14 | "A", to: "an agent sends one call with name: read_x and also Name: delete_all; the gate checks read_x, but a server that ignores letter case in field names could run delete_all without asking. A: refuse a call if an extra field is name, arguments or _meta in different letter case; all other extra fields still pass. B: leave it and document it." |
 | **R1** requirement | 2026-11-12 | An approval answer counts only from a signed-in approver with a passkey confirmation under 2 minutes old. No agent can read, answer or change approvals |
 | **R2** rule | 2026-11-16 | This repository is public open source: nothing about any one installation goes in it; an installation's values are configuration |
 
@@ -102,7 +103,7 @@ already enforces the difference.
 | `design/system.md` says | Now |
 |---|---|
 | §Domain model: identity is "principal, server, tool, argument bytes" | … argument bytes **and the other params**. `_meta` is not part of it |
-| §Domain model, "Refused before an Approval exists": a call asking to run as a task or declaring Tasks, or carrying any top-level key besides `name`, `arguments` and `_meta` | Neither is refused. Only a malformed or too large call, or one whose client capabilities the operator filters where the gateway cannot cut them |
+| §Domain model, "Refused before an Approval exists": a call asking to run as a task or declaring Tasks, or carrying any top-level key besides `name`, `arguments` and `_meta` | Neither is refused. Only a malformed call (one with `name`, `arguments` or `_meta` in another letter case included) or a too large one, or one whose client capabilities the operator filters where the gateway cannot cut them |
 | §The executor seam: a gated call's Tasks declaration is cut out or refused | The gate does not act on Tasks. The server may answer a passed or approved call with a task of its own; its follow-ups start no work. The seam itself stays open and needs nothing from this record |
 
 ### The rules, split where the code that enforces them lives
@@ -112,14 +113,23 @@ already enforces the difference.
 > The params are one JSON object with a non-empty string `name`, an object `arguments` if any, an object `_meta` if
 > any, and **any other top-level members, of any JSON type**. All of it meets the same bounds: at most 16,384 bytes of
 > UTF-8, 32 levels deep, no duplicate key at any depth, no number that overflows a float, and no NUL or lone surrogate
-> in any key or string. Anything else is `malformed` or `too-large`. Keys are compared exactly, after JSON
-> unescaping; nothing is folded. The call identity is the principal, the server, the tool, the exact bytes of
+> in any key or string. A top-level key that is not exactly `name`, `arguments` or `_meta` but equals one of them when
+> letter case is ignored is refused, for gated and ungated tools alike. Anything else is `malformed` or `too-large`.
+> Keys are otherwise compared exactly, after JSON unescaping. The call identity is the principal, the server, the
+> tool, the exact bytes of
 > `arguments`, and the **other params**: `{`, then each other member's exact bytes (from its key's opening quote to
 > its value's end) in the order received, joined by `,`, then `}`; empty when there are none. `_meta` stays out.
 
 So the other params are a JSON object an approver can read, and changing one byte of them, or their order, makes
 another call that needs its own yes. The same strictness for every member is today's check, widened from `arguments`
 and `_meta` to the whole object.
+
+**Letter case (§7 answer 13).** A server that ignores letter case in field names could run `Name` in place of the
+`name` the gate judged. "Ignored" means what Go's `encoding/json` does, the common decoder that works this way:
+[`foldName`](https://github.com/golang/go/blob/master/src/encoding/json/fold.go), Unicode simple folding. Beyond the two
+cases of an ASCII letter it folds U+017F (long s) to `s` and U+212A (Kelvin sign) to `k`, so `argument\u017f` is
+refused; none of the three names holds a `k`. Nothing wider is refused: a space, a hyphen, a fullwidth letter or
+`meta` is another field. Keys inside `arguments`, `_meta` or another member are never judged by letter case.
 
 **Deciding, in `gate/core/check.py` (`CheckCore.check`):**
 
@@ -203,9 +213,10 @@ the shown digest always hash the fifth field, empty or not, so no two field list
 **A yes counts only for what was shown.** `Approval.claim` also compares the answer's stored digest with the
 Approval's own, and ends the Approval Expired (by `REQUIREMENT_ACTOR`, as for an answer that no longer meets its
 requirement) when they differ. Within one release they never differ. During a rolling upgrade an old Approvals
-replica could show a call without its other params and record a yes; its digest is the old one, so it is not spent.
-That holds for every yes such a replica records, also for a call with no other params: the old digest has no fifth
-field.
+replica could show a call without its other params and record a yes; its digest is the old one, so a new
+replica does not spend it. That holds for every yes such a replica records on an Approval a new replica opened, also
+for a call with no other params: the old digest has no fifth field. It says nothing of an Approval an old replica
+opened: that one has the old fingerprint, so only an old replica's claim finds it, and spends its yes as before.
 
 ## 3. Rule 2: argument exemptions, on rules that target tools
 
@@ -359,6 +370,11 @@ agent can write; approvals and answers are not touched.
   "[a-z][a-z0-9-]{0,62}"; optionally "verbose" one of true, false.` Every name, string value and pattern is one
   JSON string literal (`kernel.wording.quoted`), so a backtick, quote or newline inside one cannot end the quoting.
   The call has by then already filed an Approval (§6).
+- **The Pending text is at most 10,000 characters** (UTF-16 code units). Claude Code cuts a longer tool error in the
+  middle (above about 11,000), and its wait hook, which matches the whole text exactly, would not recognise a cut one and
+  never wake the agent. The request and the ticket are always whole. When the sentences do not all fit, each that does
+  not is left out whole, the rest keep their order, and the text ends: `This tool has more forms that run without
+  approval, too long to list here.` The hook matches that sentence exactly too; it never accepts a cut text.
 - **The approval page** says nothing about exemptions; it shows the exact arguments and any other params (§2).
 
 ## 4. Conformance cases
@@ -377,6 +393,8 @@ The shared golden cases (`tests/gate/cases.py`) run through every mapping. Only 
 | Two other params, repeated in the other order | `Pending` (another call) |
 | A duplicate other member, also escaped; a NUL or a lone surrogate inside one; 33 levels deep | `malformed` |
 | A NUL or a lone surrogate in `_meta`; `_meta` a string or an array | `malformed` |
+| `Name`, `_META` or `argument\u017f` beside the call's own, on a gated tool and on an ungated one | `malformed` |
+| `Name` inside `arguments`, `_meta` or another member; `names`, `meta` or ` name` at the top | As any other call |
 | Wait route, whatever it carries | Pass unchanged |
 | Methods `tasks/get`, `tasks/update`, `TOOLS/CALL`, `tools / call` (Envoy, Check API caller's rule) | Pass on unchecked |
 
@@ -399,6 +417,7 @@ The shared golden cases (`tests/gate/cases.py`) run through every mapping. Only 
 | `{mode:"dry-run"}` from two different principals | Pass for both |
 | Tool `deploy2`; server `builds2` | `Pending` |
 | Pending words of a gated call on that rule | Names both whitelists; a pattern holding a backtick and a newline renders as one JSON string |
+| Pending words of a rule whose whitelists do not all fit | Those that fit, each whole, then the fixed closing sentence; at most 10,000 characters |
 | `{mode:"dry-run"}` with `inputResponses`, `requestState` or `task` beside it | `Pending` |
 
 Per mapping: ext_mcp answers `mutated` with the exact bytes and the header mutation, and `pass` with no filter. The
@@ -434,12 +453,11 @@ no further cut; another shows any change to the other params changes the identit
 
 **Of passing what the gate does not know**
 
-- **A server that folds key names can be misled.** The gate reads `name` exactly. A params object holding both `name`
-  and `Name` now passes, with `Name` among the other params; a server that matches names case-insensitively could
-  run the tool in `Name`, and if `name` is ungated nobody is asked. `Arguments` beside `arguments` is the same for the
-  arguments. Go's `encoding/json` matches this way by default. v0.8.1 refused such a call as an unknown key.
-  This follows from exact keys (guidance B) and from passing any field (answer "D"): such a server breaks JSON's own
-  rule for names. For a gated tool the approver sees the `Name` field.
+- **A server that reads other spellings as one name can still be misled.** The gate refuses another letter case of
+  `name`, `arguments` and `_meta`, and nothing wider. A server that also drops hyphens and underscores (Go's
+  `encoding/json/v2` with its `case:ignore` option does) takes `na-me` for `name`; one that folds the keys inside
+  `arguments` takes `Path` for `path`. Such a server breaks JSON's own rule for names. For a gated tool the approver
+  sees every such field; for an ungated one nobody is asked.
 - **`tasks/update` can steer approved work.** It delivers input to a running, approved task and nobody approves that
   input. The same already held for a client's answer to a server's elicitation.
 - **Each round of a multi-round call asks again.** On `2026-07-28` a tool that needs input ends the first call with
@@ -461,6 +479,8 @@ no further cut; another shows any change to the other params changes the identit
 
 - Fingerprints change: an Approval opened before the upgrade no longer matches its call, so a yes not yet spent is
   asked for again, and a standing no is asked afresh. The old ones end at their deadlines.
+- The Claude Code plugin matches the gate's Pending text exactly, so the two are updated together: a plugin and a gate of
+  different releases may not know each other's text, and then a held call is refused as usual but never wakes the agent.
 - A yes that an old replica records during the rolling upgrade, on an Approval a new one opened, is not spent: the call
   is asked for once more, even when it has no other params.
 - Config files with `principal`, `attributes` or adapter `attributes` must be edited; Check API callers stop sending
@@ -525,6 +545,9 @@ additive contract changes, eleven docs.
     because C would still need A for Check API callers, which say only per call whether they can replace params (§2
     "Capability, not a rule").
 12. **Record editing the advertised capabilities as considered, not built?** "yes" (§2 "Alternatives").
+13. **What of `Name` beside `name`?** "A" (§0, letter case). **Taken as:** a top-level key that is `name`, `arguments` or
+    `_meta` in another letter case makes the call `malformed`, behind every gateway; every other extra field still
+    passes (§2 "Letter case"). It is the one exception to exact keys (answer 6).
 
 ### Next
 
@@ -672,7 +695,8 @@ filter.
 | any `…regex` | `does not compile under RE2`, `sets the i flag`, `matches anything` |
 
 **Agent words.** `CapabilitiesRefused`: the text in §2. `Pending`, `Refused` and the wait tool's `approved` say "with
-the same parameters" where they said "with the same arguments". `MALFORMED` and `TOO_LARGE` are unchanged.
+the same parameters" where they said "with the same arguments". `MALFORMED` also names the letter-case rule;
+`TOO_LARGE` is unchanged.
 
 ### Revision 3: the code changes
 

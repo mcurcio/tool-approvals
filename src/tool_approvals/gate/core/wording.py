@@ -11,27 +11,34 @@ from tool_approvals.kernel.whitelists import ArgumentSpec, Whitelist
 from tool_approvals.kernel.wording import comment_sentence, quoted
 
 _REJECTED: Final = {
-    RejectReason.MALFORMED: "its parameters are malformed or not a single tools/call the gate can read",
+    RejectReason.MALFORMED: (
+        "its parameters are malformed, are not a single tools/call the gate can read, or hold a field that is name, "
+        "arguments or _meta in another letter case"
+    ),
     RejectReason.TOO_LARGE: f"its parameters are over {MAX_PARAMS_BYTES} bytes",
 }
+
+# The longest Pending text, in UTF-16 code units (`_length`). An agent harness may cut a long tool error in the middle
+# (Claude Code does above about 11,000), and a cut refusal is one its wait hook cannot recognise, so the agent is never
+# woken: exempt forms that do not fit are left out whole, and _MORE_FORMS says so.
+MAX_PENDING_LENGTH: Final = 10_000
+_MORE_FORMS: Final = "This tool has more forms that run without approval, too long to list here."
 
 
 def agent_text(verdict: CheckVerdict, exposed_wait_tool: str) -> str:  # noqa: PLR0911 (one return per verdict)
     """Plain words for the agent: "" for Pass; for Pending, to call `exposed_wait_tool` with the ticket, then one
-    sentence per exemption of the deciding rule naming the exempt form (`_exempt_form`); for Refused, the approver's
-    comment as quoted text; for CapabilitiesRefused, the names to stop declaring; for Rejected, QueueFull and
-    Unavailable, what happened and whether calling again can help."""
+    sentence per exemption of the deciding rule naming the exempt form, as many as fit (`_pending`); for Refused,
+    the approver's comment as quoted text; for CapabilitiesRefused, the names to stop declaring; for Rejected,
+    QueueFull and Unavailable, what happened and whether calling again can help."""
     match verdict:
         case Pass():
             return ""
         case Pending(ticket, exemptions):
-            return " ".join(
-                (
-                    "This call needs a person's approval before it can run. Call the tool "
-                    f"{quoted(exposed_wait_tool)} with the ticket {quoted(ticket)} to wait for their answer; once it "
-                    "reports the call approved, make this exact call again, with the same parameters.",
-                    *(_exempt_form(whitelist) for whitelist in exemptions),
-                )
+            return _pending(
+                "This call needs a person's approval before it can run. Call the tool "
+                f"{quoted(exposed_wait_tool)} with the ticket {quoted(ticket)} to wait for their answer; once it "
+                "reports the call approved, make this exact call again, with the same parameters.",
+                [_exempt_form(whitelist) for whitelist in exemptions],
             )
         case Refused(comment):
             return (
@@ -59,6 +66,27 @@ def agent_text(verdict: CheckVerdict, exposed_wait_tool: str) -> str:  # noqa: P
             return "The gate cannot decide on this call right now, so it is refused. Calling again later may succeed."
         case _:
             assert_never(verdict)
+
+
+def _pending(asks: str, forms: list[str]) -> str:
+    """`asks` (always whole), then every exempt form when all fit within MAX_PENDING_LENGTH; else those that fit
+    beside _MORE_FORMS, in order and each whole, then _MORE_FORMS."""
+    whole = " ".join((asks, *forms))
+    if _length(whole) <= MAX_PENDING_LENGTH:
+        return whole
+    room = MAX_PENDING_LENGTH - _length(f"{asks} {_MORE_FORMS}")
+    listed: list[str] = []
+    for form in forms:
+        needs = _length(form) + 1  # the space before it
+        if needs <= room:
+            listed.append(form)
+            room -= needs
+    return " ".join((asks, *listed, _MORE_FORMS))
+
+
+def _length(text: str) -> int:
+    """UTF-16 code units, as a JavaScript harness counts: a character past U+FFFF is two."""
+    return len(text) + sum(char > "\uffff" for char in text)
 
 
 def _cut_names(cut: CutNames) -> str:

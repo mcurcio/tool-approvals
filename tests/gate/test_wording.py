@@ -8,7 +8,7 @@ import pytest
 
 from tests.gate.harness import DEPLOY_WHITELISTS
 from tool_approvals.gate.core.check import CapabilitiesRefused, CheckVerdict, Pass, Pending, Unavailable
-from tool_approvals.gate.core.wording import agent_text
+from tool_approvals.gate.core.wording import MAX_PENDING_LENGTH, agent_text
 from tool_approvals.kernel.calls import RejectReason
 from tool_approvals.kernel.capabilities import CutNames
 from tool_approvals.kernel.names import Ticket
@@ -69,6 +69,11 @@ def test_each_rejection_reason_reads_differently() -> None:
     assert len(texts) == len(RejectReason)
 
 
+def test_a_malformed_refusal_names_the_letter_case_rule() -> None:
+    text = agent_text(Rejected(RejectReason.MALFORMED), TOOL)
+    assert "a field that is name, arguments or _meta in another letter case" in text
+
+
 def test_queue_full_points_at_the_wait_tool() -> None:
     assert _quoted_strings(agent_text(QueueFull(), TOOL)) == [TOOL]
 
@@ -106,6 +111,41 @@ def test_an_exempt_form_quotes_each_name_and_pattern_so_nothing_inside_breaks_ou
     assert text.endswith(f" only: optionally {json.dumps(name)} matching {json.dumps(pattern)}.")
     assert _quoted_strings(text)[-2:] == [name, pattern]
     assert "\n" not in text
+
+
+def _form(pattern: str) -> tuple[Whitelist, str]:
+    """A whitelist of one argument and the sentence that names it."""
+    return (
+        Whitelist(MappingProxyType({"a": ArgumentSpec((), pattern, optional=False)})),
+        f' This tool runs without approval when called with only: "a" matching {json.dumps(pattern)}.',
+    )
+
+
+PENDING = agent_text(Pending(Ticket("t")), TOOL)
+MORE_FORMS = " This tool has more forms that run without approval, too long to list here."
+
+
+def test_exempt_forms_that_do_not_fit_are_left_out_whole_and_the_text_says_so() -> None:
+    (short, short_text), (long, _), (last, last_text) = _form("b"), _form("x" * MAX_PENDING_LENGTH), _form("c")
+    text = agent_text(Pending(Ticket("t"), (short, long, last)), TOOL)
+    assert text == PENDING + short_text + last_text + MORE_FORMS
+
+
+def test_the_pending_text_fills_the_limit_and_never_passes_it() -> None:
+    room = MAX_PENDING_LENGTH - len(PENDING) - len(_form("")[1])
+    fits, fits_text = _form("x" * room)
+    assert agent_text(Pending(Ticket("t"), (fits,)), TOOL) == PENDING + fits_text
+    assert agent_text(Pending(Ticket("t"), (_form("x" * (room + 1))[0],)), TOOL) == PENDING + MORE_FORMS
+    # Beside a form that does not fit, the closing sentence takes its own room.
+    full, full_text = _form("x" * (room - len(MORE_FORMS)))
+    text = agent_text(Pending(Ticket("t"), (full, fits)), TOOL)
+    assert text == PENDING + full_text + MORE_FORMS
+    assert len(text) == MAX_PENDING_LENGTH
+
+
+def test_a_character_past_u_ffff_counts_twice_as_a_javascript_harness_counts_it() -> None:
+    long, _ = _form("\U0001f600" * (MAX_PENDING_LENGTH // 2))
+    assert agent_text(Pending(Ticket("t"), (long,)), TOOL) == PENDING + MORE_FORMS
 
 
 def test_pending_without_exemptions_is_unchanged() -> None:

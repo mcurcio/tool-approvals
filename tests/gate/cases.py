@@ -220,6 +220,11 @@ UNKNOWN_CASES: Final = (
             ("a lone surrogate in _meta", _declaring(b"read_file", b'{"io.modelcontextprotocol/tasks\\udc80":{}}')),
             ("_meta a string", b'{"name":"read_file","_meta":"tasks"}'),
             ("_meta an array", b'{"name":"read_file","_meta":[]}'),
+            # One of the call's own keys in another letter case, on an ungated tool and on a gated one.
+            ("Name beside an ungated name", _other(b"read_file", b'"Name":"delete_file"')),
+            ("Name beside a gated name", _other(b"delete_file", b'"Name":"read_file"')),
+            ("a long s in arguments", _other(b"read_file", '"argument\u017f":{"path":"/"}'.encode())),
+            ("_META", _other(b"read_file", b'"_META":{}')),
         )
     ),
 )

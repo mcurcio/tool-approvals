@@ -322,7 +322,8 @@ not marked `optional` is present, and **every** present value is accepted by its
 Rules stay first match wins: an exempting rule placed after a broader rule that matches the same calls never
 applies. A gated call on an exempting rule is told, in the Pending words, every whitelist of that rule ("This tool
 runs without approval when called with only: …", each name and pattern written as a JSON string), so an agent can
-choose an exempt form; by then its Approval is
+choose an exempt form. That text is at most 10,000 characters: forms that do not fit are left out, and it then ends by
+saying that more exist. By then its Approval is
 filed, and stays in the approvers' queue until answered or past its `answer_deadline`.
 
 **Read as JSON Schema**, for authors who know it: a whitelist is `properties` with `additionalProperties: false`;

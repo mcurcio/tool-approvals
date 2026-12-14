@@ -8,9 +8,13 @@ every repeat).
 No member is refused for being unknown: a later protocol revision's field passes, and because it is part of the
 identity, the approver is shown it and a change to it is another call that needs its own yes.
 
-Keys are compared exactly, after JSON unescaping; nothing is folded. Signals need precise keys: a differently
-spelled key is a different key, to the gate as to every reader that follows JSON's and MCP's own rules for names. A
-NUL or a lone surrogate anywhere in the params, in a key or a string at any depth, is refused: Postgres text cannot
+Keys are compared exactly, after JSON unescaping. Signals need precise keys: a differently spelled key is a different
+key, to the gate as to every reader that follows JSON's and MCP's own rules for names. One spelling is refused: a
+top-level member that is `name`, `arguments` or `_meta` in another letter case (`_miscased`), because a server that
+ignores letter case in field names could run it in place of the one the gate judged. Keys inside a member are never
+judged by their letter case.
+
+A NUL or a lone surrogate anywhere in the params, in a key or a string at any depth, is refused: Postgres text cannot
 store a NUL, a lone surrogate has no UTF-8 bytes, and a reader that ends a string at its NUL or drops a lone surrogate
 would read a key the gate never saw.
 
@@ -154,14 +158,23 @@ def _check_strings(value: object) -> None:
             _check_strings(item)
 
 
+def _miscased(key: str) -> bool:
+    """Whether a reader that ignores letter case takes `key` for `name`, `arguments` or `_meta`, though it is none.
+
+    For these three names `casefold` is the relation of Go's encoding/json (`foldName`, Unicode simple folding): ASCII
+    letters in either case, and U+017F (long s) for `s`. The relation's one other non-ASCII letter for an ASCII one,
+    U+212A (Kelvin sign) for `k`, is in none of them, nor is a pair `casefold` alone expands a character to (`ss`)."""
+    return key not in _NAMED_KEYS and key.casefold() in _NAMED_KEYS
+
+
 def parse_call(principal: Principal, server: ServerName, params: bytes) -> ParsedCall | CallRejected:
     """The call, or why it will not be considered.
 
     The params must be at most MAX_PARAMS_BYTES of UTF-8 JSON: an object with a non-empty string `name`, an object
-    `arguments` if any, an object `_meta` if any, and any other members, of any JSON type; nesting at most
-    MAX_JSON_DEPTH deep, with no duplicate key, no number that overflows a float, and no NUL or lone surrogate in any
-    key or string. The principal and the server are non-empty, without either. Keys are compared exactly; nothing is
-    folded.
+    `arguments` if any, an object `_meta` if any, and any other members, of any JSON type, whose keys are none of those
+    three in another letter case (`_miscased`); nesting at most MAX_JSON_DEPTH deep, with no duplicate key, no number
+    that overflows a float, and no NUL or lone surrogate in any key or string. The principal and the server are
+    non-empty, without either. Keys are otherwise compared exactly.
     """
     if len(params) > MAX_PARAMS_BYTES:
         return CallRejected(RejectReason.TOO_LARGE)
@@ -174,6 +187,8 @@ def parse_call(principal: Principal, server: ServerName, params: bytes) -> Parse
         check_depth(text)
         members = members_of(text)
         _check_strings({key: item.value for key, item in members.items()})
+        if any(_miscased(key) for key in members):
+            raise Malformed("name, arguments or _meta in another letter case")
         if _NAME_KEY not in members:
             raise Malformed("no name")
         tool = ToolName(_check_name(members[_NAME_KEY].value))

@@ -6,8 +6,10 @@ input, with `mcp_server` as McpServerProvenance), its `error` the gate's pending
 session. What a live session's `error` holds for an MCP `isError` result is the tracer's to show.
 """
 
+import io
 import json
 import os
+import runpy
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -51,6 +53,9 @@ EXEMPTIONS: Final = (
     Whitelist({}),
 )
 PENDING_WITH_EXEMPTIONS: Final = agent_text(Pending(Ticket(TICKET), EXEMPTIONS), hook.DEFAULT_WAIT_TOOL)
+# More exempt forms than the gate lists: some are left out, and its text ends by saying so.
+LONG_FORM: Final = Whitelist({"target": ArgumentSpec((), "x" * 3000, optional=False)})
+PENDING_WITH_MORE: Final = agent_text(Pending(Ticket(TICKET), (*EXEMPTIONS, *[LONG_FORM] * 5)), hook.DEFAULT_WAIT_TOOL)
 
 
 # The interpreter's arguments as hooks/hooks.json gives them, with the plugin root filled in.
@@ -110,6 +115,37 @@ def test_an_approved_call_wakes_the_agent_when_its_rule_has_exemptions() -> None
     assert [r.body["params"]["arguments"] for r in route.received] == [{"ticket": TICKET}]
 
 
+def test_an_approved_call_wakes_the_agent_when_the_gate_left_some_exempt_forms_out() -> None:
+    assert "too long to list here." in PENDING_WITH_MORE
+    with fake_route([held("approved")]) as route:
+        done = _run(_recorded(error=PENDING_WITH_MORE), _options(route))
+    assert (done.returncode, done.stderr) == (2, WAKE)
+    assert [r.body["params"]["arguments"] for r in route.received] == [{"ticket": TICKET}]
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "ascii", "utf-8"])
+def test_the_event_is_read_as_utf_8_whatever_the_locale(
+    encoding: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # U+201D's last UTF-8 byte is undefined in cp1252; in ascii any of them is.
+    tool = "mcp__gateway__r\u00e9sum\u00e9"
+    exempt = (Whitelist({"title": ArgumentSpec((), "\u201c\u00e9+\u201d", optional=False)}),)
+    error = agent_text(Pending(Ticket(TICKET), exempt), hook.DEFAULT_WAIT_TOOL)
+    event = json.dumps(_recorded(error=error, tool_name=tool), ensure_ascii=False).encode()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(event), encoding=encoding))
+    with fake_route([held("approved")]) as route:
+        for key, value in _options(route).items():
+            monkeypatch.setenv(key, value)
+        with pytest.raises(SystemExit) as ended:
+            runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert ended.value.code == 2
+    assert capsys.readouterr().err == WAKE.replace('"mcp__gateway__files_read_file"', json.dumps(tool))
+
+
+def test_input_that_is_not_utf_8_is_left_alone() -> None:
+    assert hook.run(io.BytesIO(b'{"error": "\xff"}'), io.StringIO(), {}) == 0
+
+
 @pytest.mark.parametrize("state", ["refused", "expired", "used"])
 def test_an_outcome_other_than_approved_says_nothing_yet(state: str) -> None:
     with fake_route([held(state)]) as route:
@@ -149,6 +185,11 @@ def test_a_replaced_wait_says_nothing() -> None:
         {"error": PENDING_WITH_EXEMPTIONS.removesuffix(".")},
         {"error": PENDING_WITH_EXEMPTIONS.replace("with no arguments", "with any arguments")},
         {"error": PENDING_WITH_EXEMPTIONS.replace("one of -3", "one of anything, -3")},
+        # The sentence that closes a shortened list is exact, last and once; a text cut in the middle is not the gate's.
+        {"error": PENDING_WITH_MORE + " and more"},
+        {"error": PENDING_WITH_MORE.removesuffix(".")},
+        {"error": PENDING_WITH_MORE + PENDING_WITH_MORE[PENDING_WITH_MORE.rindex(" This tool") :]},
+        {"error": PENDING_WITH_MORE[:5000] + "\n\n... [1000 characters truncated] ...\n\n" + PENDING_WITH_MORE[-5000:]},
         {"error": PENDING_WITH_EXEMPTIONS + " " + agent_text(Pending(Ticket(TICKET)), hook.DEFAULT_WAIT_TOOL)},
         {"tool_name": None},
     ],
