@@ -169,7 +169,7 @@ class Approval:
         """Spend the yes: Approved, its answer given for exactly what this Approval's digest covers and meeting
         stricter(snapshot, current), and `now` before the use deadline as the current use window reckons it, becomes
         Used (event USED). A yes failing any of them ends Expired by REQUIREMENT: NotApproved. The digests differ
-        only when another release showed the approver less of the call than this one knows."""
+        when a release that digests other fields recorded the answer, whether or not this call uses those fields."""
         self.pass_deadlines(now, retention, DEADLINE_ACTOR)
         if self.state is not State.APPROVED or self.answer is None:
             return NotApproved()

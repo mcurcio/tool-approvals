@@ -37,13 +37,20 @@ DEFAULT_WAIT_TOOL = "approvals-wait_approval_wait"
 MAX_TOOL_CHARS = 200  # how much of a tool name a wake quotes
 
 # The gate's pending refusal (tool-approvals' `gate.core.wording.agent_text`), whole: the wait tool and the ticket,
-# each a JSON string literal. A test keeps this pattern and that wording in step. It must be the entire error, not
-# found inside one: a tool behind the gateway can write the gate's words into its own error, the gate writes only
-# these. Whether Claude Code's `error` is exactly the result's text is the live tracer's to show.
+# each a JSON string literal, then one sentence per form of the call that runs without approval, if the rule has any.
+# Tests keep these patterns and that wording in step. It must be the entire error, not found inside one: a tool behind
+# the gateway can write the gate's words into its own error, the gate writes only these. Whether Claude Code's `error`
+# is exactly the result's text is the live tracer's to show.
+_STRING = r'"(?:[^"\\\x00-\x1f]|\\(?:["\\bfnrt]|u[0-9a-f]{4}))*"'  # as json.dumps writes one
+_VALUE = rf"(?:{_STRING}|true|false|-?[0-9]+)"
+_ARGUMENT = rf"(?:optionally )?{_STRING} (?:matching {_STRING}|one of {_VALUE}(?:, {_VALUE})*)"
+_EXEMPT_FORM = (
+    rf" This tool runs without approval when called with (?:no arguments|only: {_ARGUMENT}(?:; {_ARGUMENT})*)\."
+)
 _PENDING = re.compile(
-    r"This call needs a person's approval before it can run\. Call the tool \"(?:[^\"\\]|\\.)*\" with the ticket "
-    r"\"(" + waiter.TICKET_PATTERN + r")\" to wait for their answer; once it reports the call approved, make this "
-    r"exact call again, with the same parameters\."
+    rf"This call needs a person's approval before it can run\. Call the tool {_STRING} with the ticket "
+    rf'"({waiter.TICKET_PATTERN})" to wait for their answer; once it reports the call approved, make this '
+    rf"exact call again, with the same parameters\.(?:{_EXEMPT_FORM})*"
 )
 
 
@@ -115,7 +122,7 @@ def wake_text(tool: str, ticket: str, outcome: waiter.Outcome) -> str | None:
     if isinstance(outcome, waiter.Approved):
         return (
             f"A person approved your call to {quoted(tool, MAX_TOOL_CHARS)} (ticket {quoted(ticket, 64)}). Make the "
-            "same call again now, with exactly the same arguments; it runs once."
+            "same call again now, with exactly the same parameters; it runs once."
         )
     return None
 

@@ -2,9 +2,10 @@
 `_meta`, as one JSON object of their exact bytes.
 
 Not null, empty when the call has none, which is also what every row stored before this migration and every row a
-replica of the previous release writes while the roll is under way holds. Such a replica shows an approver the call
-without its other params, so the answer it records carries another digest, and a claim does not spend it
-(`approvals.domain.approval.Approval.claim`). No CHECK: the size is bounded with the whole params, by the parser.
+replica of the previous release writes while the roll is under way holds. Such a replica does not show an approver the
+other params, and its digests do not cover this field at all, so any yes it records carries another digest, even for a
+call with no other params, and a claim does not spend it (`approvals.domain.approval.Approval.claim`). No CHECK: the
+size is bounded with the whole params, by the parser.
 
 Revision ID: 0004_other_params
 Revises: 0003_delivery

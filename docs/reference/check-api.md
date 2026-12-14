@@ -138,8 +138,10 @@ something nobody approved; keep such inputs out of tools behind a requirement, o
 with the next MCP revision. What that costs:
 
 - **A server that folds key names can be misled.** The gate reads `name` exactly. Params holding both `name` and `Name`
-  pass, with `Name` among the other params; a server that matches names without regard to case could run the tool in
-  `Name`, which the policy never judged. For a gated tool the approver sees the `Name` field.
+  pass, with `Name` among the other params; a server whose JSON decoder matches names without regard to case (Go's
+  `encoding/json` does by default) could run the tool in `Name`, which the policy never judged. `Arguments` beside
+  `arguments` is the same: the server could run the tool with arguments the policy never judged. For a gated tool the
+  approver sees the extra field.
 - **Each round of a multi-round call asks again.** On `2026-07-28` a tool that needs input ends the first call, and the
   client sends it again with `inputResponses` and `requestState`: that is another call, with its own approval.
 - **`requestState` is opaque** to the approver. It and `inputResponses` are stored with the Approval and shown to its

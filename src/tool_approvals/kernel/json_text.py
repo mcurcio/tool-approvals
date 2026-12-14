@@ -39,7 +39,7 @@ def _finite_float(text: str) -> float:
 
 
 def _refuse_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    # Keys arrive unescaped, so "a" and "a" are the same key here, as they are to every other reader.
+    # Keys arrive unescaped, so "a" and "\u0061" are the same key here, as they are to every other reader.
     result = dict(pairs)
     if len(result) != len(pairs):
         raise Malformed("duplicate object key")

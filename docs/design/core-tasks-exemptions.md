@@ -127,8 +127,9 @@ and `_meta` to the whole object.
 > capability filter when one is configured, then decided by policy, the claim and the request. With no filter
 > configured the gate forwards exactly the bytes it received.
 
-**The message rule (`gate/core/messages.py`) does not change:** only a method that is exactly `tools/call` is checked;
-every other method passes on, `tasks/*` included, because none of them starts work.
+**The message rule (`gate/core/messages.py`):** only a method that is exactly `tools/call` is checked, as before. Every
+other method passes on: `tasks/*`, because none of them starts work, and names that merely resemble `tools/call`, which
+v0.8.1 refused (§7 answer 6).
 
 ### The capability filter (optional)
 
@@ -203,6 +204,8 @@ the shown digest always hash the fifth field, empty or not, so no two field list
 Approval's own, and ends the Approval Expired (by `REQUIREMENT_ACTOR`, as for an answer that no longer meets its
 requirement) when they differ. Within one release they never differ. During a rolling upgrade an old Approvals
 replica could show a call without its other params and record a yes; its digest is the old one, so it is not spent.
+That holds for every yes such a replica records, also for a call with no other params: the old digest has no fifth
+field.
 
 ## 3. Rule 2: argument exemptions, on rules that target tools
 
@@ -433,7 +436,8 @@ no further cut; another shows any change to the other params changes the identit
 
 - **A server that folds key names can be misled.** The gate reads `name` exactly. A params object holding both `name`
   and `Name` now passes, with `Name` among the other params; a server that matches names case-insensitively could
-  run the tool in `Name`, and if `name` is ungated nobody is asked. v0.8.1 refused such a call as an unknown key.
+  run the tool in `Name`, and if `name` is ungated nobody is asked. `Arguments` beside `arguments` is the same for the
+  arguments. Go's `encoding/json` matches this way by default. v0.8.1 refused such a call as an unknown key.
   This follows from exact keys (guidance B) and from passing any field (answer "D"): such a server breaks JSON's own
   rule for names. For a gated tool the approver sees the `Name` field.
 - **`tasks/update` can steer approved work.** It delivers input to a running, approved task and nobody approves that
@@ -457,6 +461,8 @@ no further cut; another shows any change to the other params changes the identit
 
 - Fingerprints change: an Approval opened before the upgrade no longer matches its call, so a yes not yet spent is
   asked for again, and a standing no is asked afresh. The old ones end at their deadlines.
+- A yes that an old replica records during the rolling upgrade, on an Approval a new one opened, is not spent: the call
+  is asked for once more, even when it has no other params.
 - Config files with `principal`, `attributes` or adapter `attributes` must be edited; Check API callers stop sending
   `gateway_attributes` (JSON callers get 400 until they do).
 - The one-time exception in the contract check (§9, step 8) is dead code once a later tag exists, and is deleted in the

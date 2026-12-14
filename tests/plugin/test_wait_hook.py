@@ -25,6 +25,7 @@ from tool_approvals.gate.core.check import Pending, Unavailable
 from tool_approvals.gate.core.wording import agent_text
 from tool_approvals.kernel.names import Ticket
 from tool_approvals.kernel.requests import QueueFull, Refused
+from tool_approvals.kernel.whitelists import ArgumentSpec, Value, ValueKind, Whitelist
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 PLUGIN: Final = ROOT / "plugins" / "claude-code"
@@ -34,8 +35,22 @@ TICKET: Final = "dGlja2V0LTAxMjM0NTY3ODk"
 TOKEN: Final = "the-waiter-token"  # noqa: S105 (a test value)
 WAKE: Final = (
     'A person approved your call to "mcp__gateway__files_read_file" (ticket "dGlja2V0LTAxMjM0NTY3ODk"). Make the '
-    "same call again now, with exactly the same arguments; it runs once.\n"
+    "same call again now, with exactly the same parameters; it runs once.\n"
 )
+# A rule's exemptions as the gate words them: every kind of value, and text that tries to end its own quoting.
+EXEMPTIONS: Final = (
+    Whitelist(
+        {
+            "mode": ArgumentSpec(
+                (Value(ValueKind.STR, "dry-run"), Value(ValueKind.STR, 'a". b\\\n')), None, optional=False
+            ),
+            "count": ArgumentSpec((Value(ValueKind.INT, -3), Value(ValueKind.BOOL, value=True)), None, optional=True),
+            "target": ArgumentSpec((), r'[a-z]\d{0,62}"; `', optional=True),
+        }
+    ),
+    Whitelist({}),
+)
+PENDING_WITH_EXEMPTIONS: Final = agent_text(Pending(Ticket(TICKET), EXEMPTIONS), hook.DEFAULT_WAIT_TOOL)
 
 
 # The interpreter's arguments as hooks/hooks.json gives them, with the plugin root filled in.
@@ -88,6 +103,13 @@ def test_an_approved_call_wakes_the_agent_with_the_wake_text() -> None:
     assert {r.headers["authorization"] for r in route.received} == {f"Bearer {TOKEN}"}
 
 
+def test_an_approved_call_wakes_the_agent_when_its_rule_has_exemptions() -> None:
+    with fake_route([held("approved")]) as route:
+        done = _run(_recorded(error=PENDING_WITH_EXEMPTIONS), _options(route))
+    assert (done.returncode, done.stderr) == (2, WAKE)
+    assert [r.body["params"]["arguments"] for r in route.received] == [{"ticket": TICKET}]
+
+
 @pytest.mark.parametrize("state", ["refused", "expired", "used"])
 def test_an_outcome_other_than_approved_says_nothing_yet(state: str) -> None:
     with fake_route([held(state)]) as route:
@@ -122,6 +144,12 @@ def test_a_replaced_wait_says_nothing() -> None:
         {"error": "upstream tool failed: " + agent_text(Pending(Ticket(TICKET)), hook.DEFAULT_WAIT_TOOL)},
         {"error": agent_text(Pending(Ticket(TICKET)), hook.DEFAULT_WAIT_TOOL) + " and more"},
         {"error": agent_text(Pending(Ticket(TICKET)), hook.DEFAULT_WAIT_TOOL) * 2},
+        # The same around the exempt forms: only whole sentences of the gate's own may follow.
+        {"error": PENDING_WITH_EXEMPTIONS + " and more"},
+        {"error": PENDING_WITH_EXEMPTIONS.removesuffix(".")},
+        {"error": PENDING_WITH_EXEMPTIONS.replace("with no arguments", "with any arguments")},
+        {"error": PENDING_WITH_EXEMPTIONS.replace("one of -3", "one of anything, -3")},
+        {"error": PENDING_WITH_EXEMPTIONS + " " + agent_text(Pending(Ticket(TICKET)), hook.DEFAULT_WAIT_TOOL)},
         {"tool_name": None},
     ],
 )
@@ -186,9 +214,25 @@ def test_the_wake_quotes_the_tool_name_escaped_and_capped() -> None:
 # The ticket contract: the hook reads back the ticket from the gate's own pending wording, for any wait tool name.
 
 
-@given(st.from_regex(r"[A-Za-z0-9_-]{1,64}", fullmatch=True), st.text(max_size=60))
-def test_the_ticket_is_read_from_the_gates_pending_refusal(ticket: str, wait_tool: str) -> None:
-    assert hook.ticket_of(agent_text(Pending(Ticket(ticket)), wait_tool)) == ticket
+_VALUES: Final = st.one_of(
+    st.text(max_size=20).map(lambda text: Value(ValueKind.STR, text)),
+    st.integers().map(lambda number: Value(ValueKind.INT, number)),
+    st.booleans().map(lambda truth: Value(ValueKind.BOOL, truth)),
+)
+_SPECS: Final = st.one_of(
+    st.builds(ArgumentSpec, st.lists(_VALUES, min_size=1, max_size=3).map(tuple), st.none(), optional=st.booleans()),
+    st.builds(ArgumentSpec, st.just(()), st.text(max_size=20), optional=st.booleans()),
+)
+_EXEMPTIONS: Final = st.lists(st.dictionaries(st.text(max_size=20), _SPECS, max_size=3).map(Whitelist), max_size=3).map(
+    tuple
+)
+
+
+@given(st.from_regex(r"[A-Za-z0-9_-]{1,64}", fullmatch=True), st.text(max_size=60), _EXEMPTIONS)
+def test_the_ticket_is_read_from_the_gates_pending_refusal(
+    ticket: str, wait_tool: str, exemptions: tuple[Whitelist, ...]
+) -> None:
+    assert hook.ticket_of(agent_text(Pending(Ticket(ticket), exemptions), wait_tool)) == ticket
 
 
 def test_the_hooks_file_runs_this_script_with_async_rewake() -> None:
