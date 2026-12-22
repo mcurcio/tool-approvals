@@ -5,7 +5,7 @@ import warnings
 
 from tool_approvals.contract.check.v1 import check_pb2 as tool__approvals_dot_contract_dot_check_dot_v1_dot_check__pb2
 
-GRPC_GENERATED_VERSION = '1.85.1'
+GRPC_GENERATED_VERSION = '1.85.3'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 

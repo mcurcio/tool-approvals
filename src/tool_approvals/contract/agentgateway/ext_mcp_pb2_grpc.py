@@ -5,7 +5,7 @@ import warnings
 
 from tool_approvals.contract.agentgateway import ext_mcp_pb2 as tool__approvals_dot_contract_dot_agentgateway_dot_ext__mcp__pb2
 
-GRPC_GENERATED_VERSION = '1.85.1'
+GRPC_GENERATED_VERSION = '1.85.3'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
