@@ -9,6 +9,10 @@ updates:
     commit-message:
       prefix: build(deps)
       prefix-development: build(deps-dev)
+    # One PR for all of them: the grpc packages move together, and separate bumps conflict in uv.lock.
+    groups:
+      python:
+        patterns: ["*"]
   - package-ecosystem: npm
     directory: /
     schedule:
