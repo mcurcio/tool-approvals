@@ -6,7 +6,7 @@ where it is going, and the [roadmap](README.md#roadmap) says what exists today.
 ## Set up
 
 - Python 3.13 under [uv](https://docs.astral.sh/uv/) (`.python-version`). Run `uv sync` to install.
-- Node 24 (`.nvmrc`) only for the release tooling; you do not need it to develop.
+- Node 26 (`.nvmrc`) only for the release tooling; you do not need it to develop.
 
 ## Checks
 
