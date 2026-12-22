@@ -1,3 +1,10 @@
+## [0.9.1](https://github.com/mcurcio/tool-approvals/compare/v0.9.0...v0.9.1) (2026-12-22)
+
+### Dependencies
+
+* **deps:** bump authlib from 1.9.8 to 1.9.11 ([3b01f27](https://github.com/mcurcio/tool-approvals/commit/3b01f27ce66190058476ea674aca4db12944251a))
+* **deps:** bump the grpc packages and xds-protos ([f0c2e8f](https://github.com/mcurcio/tool-approvals/commit/f0c2e8f31d63bc32125586e7d9aca52450a97fd4)), references [#16](https://github.com/mcurcio/tool-approvals/issues/16) [#18](https://github.com/mcurcio/tool-approvals/issues/18) [#19](https://github.com/mcurcio/tool-approvals/issues/19) [#20](https://github.com/mcurcio/tool-approvals/issues/20)
+
 ## [0.9.0](https://github.com/mcurcio/tool-approvals/compare/v0.8.1...v0.9.0) (2026-12-14)
 
 ### ⚠ BREAKING CHANGES
