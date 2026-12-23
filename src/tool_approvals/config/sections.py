@@ -534,7 +534,7 @@ class WebhookChannel(Section):
 
 
 class WebPushChannel(Section):
-    """Web Push (RFC 8030, encrypted per RFC 8291, VAPID per RFC 8292) of approval.waiting and approval.resolved to
+    """Web Push (RFC 8030, encrypted per RFC 8291, VAPID per RFC 8292) of approval.waiting to
     every subscription an approver registered through the desk whose groups route the event. A subscription's
     endpoint must start with one of `push_origins`, and nothing else is ever sent to. A subscription gets notices
     for `subscription_max_age` after its approver last registered it (it routes on the groups held then)."""

@@ -96,8 +96,8 @@ registers the service worker `/push/desk-sw.js`, asks the browser for a push sub
 public key, and sends it to the desk. The worker's scope is `/push/`, its script's own directory, so it controls no
 page of the desk. The key and the other values the script needs are data attributes on the
 page; there is no inline script. The service worker shows
-a notification for `approval.waiting` with a link to the review, replaces it (the same tag: the ticket) for
-`approval.resolved`, and opens the link on a click; a link that is not the desk's own opens the list instead.
+a notification for `approval.waiting` with a link to the review, and opens the link on a click. Nothing is
+sent when the Approval is answered or expires. A link that is not the desk's own opens the list instead.
 
 | Request | Body | Answer |
 |---|---|---|

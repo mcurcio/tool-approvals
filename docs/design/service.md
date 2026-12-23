@@ -235,7 +235,7 @@ Each is one config value; the defaults are placeholders until measured.
 | Order rule | Event ids rise in commit order (event writes are serialised at commit; volume is human-paced), so a position per channel and the report's `after=<id>` never skip a later-committed event |
 | Delivery | Each channel has one position, advanced on 2xx; no lock is held across a webhook call; timeouts, connection errors, 5xx and 429 pause the channel and keep its position; 401, 403 and 404 also pause it and alert (they mean misconfiguration); any other 4xx dead-letters that event and moves on |
 | Promise | Every committed event at least once; receivers order and deduplicate by id (CloudEvents `id` = event id), because a replaced sender may still finish one call while the next starts; a dead letter is itself an audit event |
-| Channel events | `approval.waiting` (once, at request), `approval.resolved`; routing data and the desk link only |
+| Channel events | `approval.waiting` (once, at request); to webhooks also `approval.resolved`; routing data and the desk link only |
 | Audit sink events | Every event, including `approval.answered` (surface, approver, qualifying group, vouched assurance, sign-in moment); never arguments or words |
 | Audit report | `:admin` `GET /v1/audit?after=<id>`, JSON Lines, within `retention` |
 | Web Push | A first-party channel; only a signed-in approver registers a subscription, through the desk; endpoints must match configured push-service origins and egress is limited to them; a 404 or 410 from the push service deletes that subscription; delivery failures are not reported back to the registrant |

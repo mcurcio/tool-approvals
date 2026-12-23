@@ -392,7 +392,17 @@ async def test_web_push_sends_each_event_to_every_subscription_its_groups_route_
     channel = PushChannel("push", store.unit_of_work, service, MAX_AGE)
     assert await channel.send(committed(7, groups=frozenset({APPROVERS}))) == Delivered()
     assert service.pushed == [(ENDPOINT_A, 7), (ENDPOINT_B, 7)]
-    assert channel.audience is Audience.NOTICES
+    assert channel.audience is Audience.PUSH
+
+
+async def test_web_push_is_sent_only_waiting_and_moves_past_the_rest() -> None:
+    store = await push_store(subscription(ENDPOINT_A, frozenset({APPROVERS})))
+    service, channels, feed = FakePushService(), FakeChannels(), MemoryFeed()
+    channels.add(*(committed(n, kind) for n, kind in enumerate(EventKind, start=1)))
+    asks = [n for n, kind in enumerate(EventKind, start=1) if kind is EventKind.OPENED]
+    async with running(loop(channels, PushChannel(CHANNEL, store.unit_of_work, service, MAX_AGE), feed)):
+        await until(lambda: cursor(channels).last_event_id == len(EventKind))
+    assert service.pushed == [(ENDPOINT_A, n) for n in asks]
 
 
 async def test_a_subscription_the_push_service_no_longer_knows_is_deleted_and_counts_as_delivered() -> None:
@@ -424,7 +434,7 @@ async def test_a_rejecting_subscription_loses_only_its_own_notice(caplog: pytest
     )
     service = FakePushService({ENDPOINT_A: Rejected("http 400")})
     channels, feed = FakeChannels(), MemoryFeed()
-    channels.add(committed(1), committed(2, EventKind.APPROVED))
+    channels.add(committed(1), committed(2))
     with caplog.at_level(logging.ERROR):
         async with running(loop(channels, PushChannel(CHANNEL, store.unit_of_work, service, MAX_AGE), feed)):
             await until(lambda: cursor(channels).last_event_id == 2)

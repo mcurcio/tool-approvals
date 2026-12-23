@@ -8,7 +8,7 @@ destination is a **channel** in the `channels` section of the configuration ([co
 |---|---|---|
 | `webhook` with `events: notices` | `approval.waiting`, `approval.resolved` | `ApprovalNotice` |
 | `webhook` with `events: audit` (an audit sink) | every event | `AuditEvent` |
-| `web_push` | `approval.waiting`, `approval.resolved`, to each browser an approver registered on the desk | `ApprovalNotice` |
+| `web_push` | `approval.waiting`, to each browser an approver registered on the desk | `ApprovalNotice` |
 
 No channel ever receives the call's arguments, the agent's words or the approver's comment. Those stay in
 Approvals and are shown only on the desk and through the Answers API.
@@ -17,13 +17,17 @@ Approvals and are shown only on the desk and through the Answers API.
 
 Every committed change to an Approval is one event, with an id that rises in commit order.
 
-| What happened | `notices`, Web Push | `audit` |
-|---|---|---|
-| A gated call asked for approval | `approval.waiting` | `approval.waiting` |
-| The agent added its words | (not sent) | `approval.worded` |
-| An approver answered yes or no | `approval.resolved` | `approval.answered` |
-| The approved call ran | (not sent) | `approval.used` |
-| The Approval expired unanswered or unused | `approval.resolved` | `approval.expired` |
+| What happened | Web Push | `notices` | `audit` |
+|---|---|---|---|
+| A gated call asked for approval | `approval.waiting` | `approval.waiting` | `approval.waiting` |
+| The agent added its words | (not sent) | (not sent) | `approval.worded` |
+| An approver answered yes or no | (not sent) | `approval.resolved` | `approval.answered` |
+| The approved call ran | (not sent) | (not sent) | `approval.used` |
+| The Approval expired unanswered or unused | (not sent) | `approval.resolved` | `approval.expired` |
+
+Web Push only asks for an answer. A browser must show a notification for every push it receives, so an outcome sent
+there would interrupt approvers with nothing to do. A `notices` webhook gets the outcome too, so a chat bot can edit
+or delete the message it posted.
 
 ## The CloudEvent
 
@@ -136,9 +140,11 @@ subscribes with the push service its vendor runs, and the desk stores the subscr
   `openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt`); the desk gives browsers its
   public half. Each push carries a VAPID token for the endpoint's origin with `vapid_subject` (a `mailto:` or
   `https:` contact the push service can use). Changing the key invalidates every subscription.
-- **What is sent.** The same CloudEvent JSON a `notices` webhook receives, encrypted for the browser
-  (`aes128gcm`, RFC 8291). `TTL` is `give_up_after`, `Topic` is the ticket (a newer notice for the same Approval
-  replaces one not yet shown), and `Urgency` is `high` for `approval.waiting`, `normal` otherwise.
+- **What is sent.** `approval.waiting` alone, as the CloudEvent JSON a `notices` webhook receives, encrypted for the
+  browser (`aes128gcm`, RFC 8291). `TTL` is `give_up_after`, `Topic` is the ticket (a repeat of a notice replaces
+  one not yet shown), and `Urgency` is `high`. A notice stays on the device after its Approval ends, until the
+  approver taps or dismisses it, and one held for an offline device, or sent late after the channel was paused, can arrive
+  after the Approval has ended.
 - **Routing.** Each event goes to every subscription whose groups include one of the event's approver groups and
   that was last registered within `subscription_max_age` (default `30d`), by the database's clock. A subscription
   keeps the groups its approver held when registering it, so it lapses: approvers keep their notices by revisiting

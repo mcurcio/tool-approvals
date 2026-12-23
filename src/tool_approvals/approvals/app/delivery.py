@@ -14,9 +14,9 @@ connection. Outcomes of one send:
 Once a channel has been failing (paused since its last success) for longer than `give_up_after`, an event older
 than `give_up_after` is dead-lettered instead of sent. The horizon counts the channel's own failing time, so one
 short pause never gives up on old events (a backlog after an outage of this service, a new channel over old
-events). An event a
-channel is not sent (a `notices` channel gets only approval.waiting and approval.resolved) moves its cursor
-without a send. A holder wakes on the change feed (`watch_all`) and on its pause timer.
+events). An event a channel is not sent (Web Push gets only approval.waiting, a `notices` webhook that and
+approval.resolved) moves its cursor without a send. A holder wakes on the change feed (`watch_all`) and on its
+pause timer.
 
 The Web Push channel is one `PushChannel`: one cursor, each event sent to every subscription its approver groups
 route to, with an outcome per subscription (one subscription's failure never decides the others').
@@ -308,7 +308,7 @@ class PushChannel:
       once).
     """
 
-    audience: Final = Audience.NOTICES
+    audience: Final = Audience.PUSH
 
     def __init__(self, channel: str, uow: UnitOfWorkFactory, service: PushService, max_age: timedelta) -> None:
         self._channel = channel

@@ -254,8 +254,8 @@ assurance, and when.
 ### Events to channels (milestone 3)
 
 CloudEvents over signed webhooks ([Standard Webhooks](https://www.standardwebhooks.com/)): `approval.waiting`
-(an agent waits: notify) and `approval.resolved` (approved, refused or expired: clear the notice). Data: ticket,
-principal, server, tool, approver groups (the routing key) and a desk link; never arguments or agent words.
+(an agent waits: notify) and `approval.resolved` (approved, refused or expired: clear the notice; not sent to Web
+Push). Data: ticket, principal, server, tool, approver groups (the routing key) and a desk link; never arguments or agent words.
 Delivery is at least once; event ids rise in commit order, and receivers order and deduplicate by id.
 
 ### The executor seam (reserved, not built)

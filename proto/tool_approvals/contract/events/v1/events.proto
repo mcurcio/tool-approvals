@@ -7,8 +7,8 @@ package tool_approvals.contract.events.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// The data of `approval.waiting` and `approval.resolved`, sent to notice channels and Web Push: routing data and the
-// desk link only.
+// The data of `approval.waiting`, sent to notice channels and Web Push, and of `approval.resolved`, sent to notice
+// channels: routing data and the desk link only.
 message ApprovalNotice {
   string ticket = 1;
   string principal = 2;
