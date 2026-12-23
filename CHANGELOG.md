@@ -1,3 +1,9 @@
+## [0.10.1](https://github.com/mcurcio/tool-approvals/compare/v0.10.0...v0.10.1) (2026-12-23)
+
+### Bug Fixes
+
+* **push:** stop notifying approvers when an approval is resolved ([5b51307](https://github.com/mcurcio/tool-approvals/commit/5b51307a198363bf6e7b4f781b181f6597bf824e))
+
 ## [0.10.0](https://github.com/mcurcio/tool-approvals/compare/v0.9.1...v0.10.0) (2026-12-23)
 
 ### Features
