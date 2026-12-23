@@ -7,23 +7,15 @@
 <h1>{{ title }}</h1>
 <p class="lede">Tool calls an agent asked to run, waiting for you to approve or refuse. Open one to review it.</p>
 {% if rows %}
-<div class="scroll">
-<table>
-<thead><tr><th>Approval</th><th>Agent</th><th>Server</th><th>Tool</th><th>Requirement</th><th>Answer by</th></tr></thead>
-<tbody>
+<ul class="waiting">
 {% for row in rows %}
-<tr>
-<td><a href="{{ review_base }}/{{ row.ticket }}">Review</a></td>
-<td><code>{{ row.principal | visible }}</code></td>
-<td><code>{{ row.server | visible }}</code></td>
-<td><code>{{ row.tool | visible }}</code></td>
-<td>{{ row.requirement | visible }}</td>
-<td>{{ row.answer_deadline.isoformat(timespec="seconds") }}</td>
-</tr>
+<li><a href="{{ review_base }}/{{ row.summary.ticket }}">
+<span class="call"><code>{{ row.summary.tool | visible }}</code> on <code>{{ row.summary.server | visible }}</code></span>
+<time datetime="{{ row.summary.answer_deadline.isoformat(timespec="seconds") }}">{{ row.time_left }} left</time>
+<span class="by">Asked by <code>{{ row.summary.principal | visible }}</code>, needs {{ row.summary.requirement | visible }}</span>
+</a></li>
 {% endfor %}
-</tbody>
-</table>
-</div>
+</ul>
 {% else %}
 <p class="empty">Nothing is waiting for you.</p>
 {% endif %}

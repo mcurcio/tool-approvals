@@ -427,6 +427,7 @@ class _Desk:
         return HTMLResponse(
             pages.review_page(
                 detail,
+                now=datetime.now(UTC),
                 stylesheet=f"{self._base}{STYLESHEET_PATH}",
                 action=f"{self._base}/approvals/{ticket}",
                 digest=base64.urlsafe_b64encode(detail.digest).decode(),
@@ -481,6 +482,7 @@ class _Desk:
             raise HTTPException(503, "The list could not be read just now.") from failed
         page = pages.list_page(
             rows,
+            now=datetime.now(UTC),
             stylesheet=f"{self._base}{STYLESHEET_PATH}",
             review_base=f"{self._base}{LIST_PATH}",
             nav=cast("pages.Nav", self._nav),  # the list is served only with a nav to it
