@@ -138,7 +138,8 @@ async def test_other_params_show_as_sent_and_re_rendered_only_when_there_are_any
     assert "<h2>Other parameters, as sent (the approval covers these too)</h2>" in text
     note = "&#34;note&#34;:&#34;&lt;script&gt;alert(7)&lt;/script&gt;\\u202e&#34;"
     assert f"<pre>{{&#34;task&#34;:{{&#34;ttl&#34;:1,{note}}}}}</pre>" in text
-    assert "<pre>{\n  &#34;task&#34;: {\n    &#34;note&#34;: " in text  # indented, keys sorted
+    assert "<h2>Other parameters (the approval covers these too)</h2>" in text
+    assert "<pre>{\n  &#34;note&#34;: " in text  # indented, keys sorted
     tags = _Tags()
     tags.feed(text)
     assert tags.names <= _TEMPLATE_TAGS
@@ -156,12 +157,13 @@ async def test_the_review_and_the_answer_are_never_stored_by_a_cache(desk: Desk)
         assert response.headers.get("cache-control") == "no-store", (response.request.method, response.status_code)
 
 
-async def test_the_arguments_show_as_sent_and_re_rendered(desk: Desk) -> None:
+async def test_the_arguments_show_by_name_and_as_sent(desk: Desk) -> None:
     params = b'{"name":"delete","arguments":{"path":"/srv/\\u0061","depth":2}}'
     ticket = await desk.world.ticket(CallRef(AGENT, SERVER, params))
     text = (await _review(desk, ticket))[0].text
     assert "<pre>{&#34;path&#34;:&#34;/srv/\\u0061&#34;,&#34;depth&#34;:2}</pre>" in text  # the exact bytes
-    assert "<pre>{\n  &#34;depth&#34;: 2,\n  &#34;path&#34;: &#34;/srv/a&#34;\n}</pre>" in text
+    assert "<pre>/srv/a</pre>" in text
+    assert "<pre>2</pre>" in text
 
 
 def test_a_combining_mark_with_nothing_visible_to_carry_it_is_escaped() -> None:
@@ -189,7 +191,7 @@ async def test_every_response_carries_the_content_security_policy(desk: Desk) ->
 
 _TEMPLATE_TAGS: Final = frozenset(
     {"html", "head", "meta", "title", "link", "body", "main", "h1", "h2", "dl", "dt", "dd", "code", "pre", "form"}
-    | {"input", "p", "label", "textarea", "button"}
+    | {"input", "p", "label", "textarea", "button", "details", "summary", "div", "span", "time"}
 )
 
 

@@ -113,8 +113,8 @@ async def test_what_an_agent_wrote_shows_on_the_list_as_visible_escaped_text(pus
         parsed = _parsed(text)
         assert parsed.links() == [f"{DESK_URL}/approvals/{ticket}"]
         assert {tag for tag, _ in parsed.tags} <= {
-            "html", "head", "meta", "title", "link", "body", "header", "nav", "main", "h1", "div", "table", "thead",
-            "tbody", "tr", "th", "td", "a", "code", "p", *(("section", "h2", "button", "script") if push else ()),
+            "html", "head", "meta", "title", "link", "body", "header", "nav", "main", "h1", "ul", "li", "span",
+            "time", "a", "code", "p", *(("section", "h2", "div", "button", "script") if push else ()),
         }  # fmt: skip
         values = [value or "" for _, attrs in parsed.tags for value in attrs.values()]
         assert not [name for _, attrs in parsed.tags for name in attrs if name.startswith("on")]

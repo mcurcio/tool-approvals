@@ -30,16 +30,25 @@ POST /approvals/T  (approve | refuse, optional comment, the shown digest, the fo
    because it makes a provider discard a session older than that and ask for every weaker level again before this
    one. What was asked decides nothing: the desk checks the `acr` and `auth_time` of every sign-in against the
    requirement. One that asked for both and still falls short is refused, never asked for again in a loop.
-3. **Review.** The page shows the principal, server, tool and arguments, any other parameters, the agent's words (marked as not
-   verified), the requirement, the answer deadline and the state. The arguments appear twice: the exact bytes the
-   approval covers (what counts), and the same value re-rendered as indented JSON with sorted keys, so escapes or
-   layout in the bytes cannot hide what the value is. When the call has other top-level params fields (`task`,
+3. **Review.** The page opens with the question, "Run *tool* on *server*?", and the **Approve** and **Refuse**
+   buttons under it. That block stays at the top of the window while the rest scrolls (except in a very low window, such
+   as a phone on its side), so the call being answered is always beside its buttons; a very long tool name scrolls inside the block.
+   Under the buttons, one line says how much there is to read below them ("5 arguments below, 92 characters").
+   Below it come the agent, the server, the requirement, the time left to answer (as of when the page was made) with the
+   deadline in UTC, the arguments, any other parameters, and the agent's words (marked as not verified). The arguments
+   appear twice: first each one by name, and last the exact bytes the approval covers (what counts), so escapes or
+   layout in the bytes cannot hide what a value is. By name, a string shows as its own text and anything else as
+   indented JSON with sorted keys, marked with its kind (number, list and so on); one-line values come first and the
+   longest last, so a long value cannot push a short one out of sight. A run of three or more blank lines shows as its
+   count, and a string that is empty, blank or has spaces at an end says so. When the call has other top-level params fields (`task`,
    `inputResponses`, `requestState` or any the gate does not know; never `_meta`), two more blocks show them the same
-   two ways under "Other parameters, as sent (the approval covers these too)". Everything the agent supplied is escaped text; control and
+   two ways, headed "the approval covers these too". Everything the agent supplied is escaped text; control and
    direction-changing characters, and a combining mark at the start of a line or after whitespace, are shown as
    visible escapes. The review and the answer are sent with `Cache-Control: no-store`.
-4. **Answer.** Approve or refuse, with an optional comment; on a refusal the agent reads it as a quotation. The form carries
-   the digest of what the page showed and a form token; the answer counts only if both still match.
+4. **Answer.** Approve or refuse, with an optional comment (under **Add a comment**); on a refusal the agent reads it
+   as a quotation. The form carries the digest of what the page showed and a form token; the answer counts only if
+   both still match. The page then says the outcome in place of the buttons, and links to the list when the desk
+   serves it.
 
 The requirement used is the stricter of the one the Approval was asked under and the one configured now.
 
@@ -54,12 +63,12 @@ The requirement used is the stricter of the one the Approval was asked under and
 ## The list
 
 `GET /approvals` shows every Waiting Approval the signed-in person may answer at the desk, earliest answer deadline
-first, at most 100. `GET /` redirects to it. Each row links to the Approval's review and shows the principal,
-server, tool, requirement and answer deadline, as escaped text with control and direction-changing characters
+first, at most 100. `GET /` redirects to it. Each Approval is a card, the whole of it a link to the review, that
+shows the tool, server, principal, requirement and the time left to answer, as escaped text with control and direction-changing characters
 shown as visible escapes; never the arguments or the agent's words.
 
 The list is the desk's one home page: its heading says what it holds ("Waiting for your answer", with one line on
-what to do), and with a Web Push channel the notices section sits below the rows. Every desk page (the list, a
+what to do), and with a Web Push channel the notices section sits below the cards. Every desk page (the list, a
 review, a message such as "Not found") opens with the same navigation: **Waiting** links to the list and, with a
 Web Push channel, **Notices** to its notices section (`/approvals#notices`). A desk without the list has no
 navigation. On a review, **Approve** is green and **Refuse** red, in light and in dark (the stylesheet's

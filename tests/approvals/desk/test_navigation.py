@@ -92,8 +92,8 @@ async def test_each_page_says_what_it_is_for() -> None:
         assert "waiting for you to approve or refuse" in listing.text
         assert "Get a notification here when a tool call starts waiting for you." in listing.text
         review = await person.open(ticket)
-        assert _parsed(review.text).headings["h1"] == ["Review a tool call"]
-        assert "Approve lets the call go ahead; refuse stops it." in review.text
+        assert " ".join(_parsed(review.text).headings["h1"]) == "Run delete on files ?"
+        assert "Approve lets exactly this call run, once; refuse stops it." in review.text
 
 
 async def test_the_review_marks_approve_and_refuse_with_their_colour_classes() -> None:

@@ -1,42 +1,61 @@
 {% extends "base.html" %}
+{% macro call_name() %}<code>{{ detail.call.tool | visible }}</code> on <code>{{ detail.call.server | visible }}</code>{% endmacro %}
+{% macro readable(parts) %}
+<dl class="parts">
+{% for part in parts %}
+<div{% if part.one_line %} class="line"{% endif %}>
+<dt><code>{{ part.name | visible }}</code>{% if part.kind %} <span class="kind">{{ part.kind }}</span>{% endif %}</dt>
+<dd><pre>{{ part.text | visible }}</pre></dd>
+</div>
+{% endfor %}
+</dl>
+{% endmacro %}
 {% block main %}
-<h1>{{ title }}</h1>
-<p class="lede">Check what the agent asked to run. Approve lets the call go ahead; refuse stops it.</p>
-<dl>
-<dt>Agent</dt><dd><code>{{ detail.call.principal | visible }}</code></dd>
-<dt>Server</dt><dd><code>{{ detail.call.server | visible }}</code></dd>
-<dt>Tool</dt><dd><code>{{ detail.call.tool | visible }}</code></dd>
-<dt>Requirement</dt><dd>{{ detail.effective.name | visible }}</dd>
-<dt>Answer by</dt><dd>{{ detail.answer_deadline.isoformat(timespec="seconds") }}</dd>
-<dt>State</dt><dd>{{ detail.state }}</dd>
-</dl>
-<h2>Arguments, as sent (what the approval covers)</h2>
-<pre>{{ arguments | visible }}</pre>
-<h2>Arguments, re-rendered (indented, keys sorted)</h2>
-<pre>{{ rerendered | visible }}</pre>
-{% if other_params %}
-<h2>Other parameters, as sent (the approval covers these too)</h2>
-<pre>{{ other_params | visible }}</pre>
-<h2>Other parameters, re-rendered (indented, keys sorted)</h2>
-<pre>{{ other_params_rerendered | visible }}</pre>
-{% endif %}
-{% if detail.words %}
-<h2>The agent's own words (not verified)</h2>
-<dl>
-{% if detail.words.reason is not none %}<dt>Reason</dt><dd><pre>{{ detail.words.reason | visible }}</pre></dd>{% endif %}
-{% if detail.words.work_ref is not none %}<dt>Work</dt><dd><pre>{{ detail.words.work_ref | visible }}</pre></dd>{% endif %}
-</dl>
-{% endif %}
 {% if form_token %}
-<form method="post" action="{{ action }}">
+<form method="post" action="{{ action }}" class="decision">
 <input type="hidden" name="digest" value="{{ digest }}">
 <input type="hidden" name="form_token" value="{{ form_token }}">
-<p><label for="comment">Comment (shown to the agent on a refusal)</label></p>
-<p><textarea id="comment" name="comment" rows="3"></textarea></p>
+<h1{% if long_name %} tabindex="0"{% endif %}>Run {{ call_name() }}?</h1>
 <p class="verdicts">
 <button type="submit" name="verdict" value="approve" class="approve">Approve</button>
 <button type="submit" name="verdict" value="refuse" class="refuse">Refuse</button>
 </p>
+<p class="extent">{{ extent }}</p>
+<details>
+<summary>Add a comment</summary>
+<p><label for="comment">Comment (shown to the agent on a refusal)</label></p>
+<p><textarea id="comment" name="comment" rows="3"></textarea></p>
+</details>
 </form>
+{% else %}
+<h1>{{ call_name() }}</h1>
+<p class="outcome {{ detail.state }}" role="status">{{ outcome }}</p>
+{% if nav %}<p><a href="{{ nav.waiting }}">See what else is waiting</a></p>{% endif %}
+{% endif %}
+<dl class="facts">
+<div><dt>Agent</dt><dd><code>{{ detail.call.principal | visible }}</code></dd></div>
+<div><dt>Server</dt><dd><code>{{ detail.call.server | visible }}</code></dd></div>
+<div><dt>Requirement</dt><dd>{{ detail.effective.name | visible }}</dd></div>
+{% if form_token %}<div><dt>Answer within</dt><dd><time datetime="{{ detail.answer_deadline.isoformat(timespec="seconds") }}">{{ time_left }}</time> <span class="kind">by {{ deadline }}</span></dd></div>{% endif %}
+</dl>
+{% if form_token %}<p class="lede">Approve lets exactly this call run, once; refuse stops it.</p>{% endif %}
+<h2>Arguments</h2>
+{% if arguments %}{{ readable(arguments) }}{% else %}<p class="empty">None.</p>{% endif %}
+{% if other_params %}
+<h2>Other parameters (the approval covers these too)</h2>
+{{ readable(other_params) }}
+{% endif %}
+{% if detail.words %}
+<h2>The agent's own words (not verified)</h2>
+<dl class="words">
+{% if detail.words.reason is not none %}<dt>Reason</dt><dd><pre>{{ detail.words.reason | visible }}</pre></dd>{% endif %}
+{% if detail.words.work_ref is not none %}<dt>Work</dt><dd><pre>{{ detail.words.work_ref | visible }}</pre></dd>{% endif %}
+</dl>
+{% endif %}
+<h2>Arguments, as sent (what the approval covers)</h2>
+<pre>{{ arguments_sent | visible }}</pre>
+{% if other_params %}
+<h2>Other parameters, as sent (the approval covers these too)</h2>
+<pre>{{ other_params_sent | visible }}</pre>
 {% endif %}
 {% endblock %}
