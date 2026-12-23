@@ -90,7 +90,7 @@ class PageKind(StrEnum):
 
 
 class _Asked(StrEnum):
-    """What a sign-in asked of the provider, weakest first; each is asked at most once before the desk refuses."""
+    """What a sign-in asked of the provider, weakest first: each step up asks for the next, and the last is refused."""
 
     NOTHING = "nothing"  # a plain sign-in: who is it?
     # The level (acr_values). First, because max_age makes a provider discard its whole session once it is older: it
@@ -136,8 +136,6 @@ _IDP: Final = "idp"  # the one Authlib client's name (its state keys in the sess
 # The session key of the sign-in under way: what it is for (a ticket's review, or the list, which answers nothing:
 # "next" = "list"), and what it asked the provider for ("asked", an _Asked).
 _LOGIN: Final = "login"
-# The session key of the ticket whose next sign-in asks for the age too: one asked for the level alone fell short.
-_ASK_AGE: Final = "ask_age"
 _NEXT_LIST: Final = "list"
 _SIGN_IN: Final = "sign_in"  # the session key of the sign-in
 _DIGEST_BYTES: Final = 32
@@ -356,12 +354,15 @@ class _Desk:
         if detail is AnswerError.UNKNOWN_TICKET:
             raise _refusal(detail)
         # Without a sign-in (or as one no approver of it), the requirement cannot be read: sign in plainly first.
-        asked, asks = _Asked.NOTHING, dict[str, str]()
         if isinstance(detail, ApprovalDetail):
-            fell_short = request.session.pop(_ASK_AGE, None) == ticket
-            asked = _Asked.LEVEL_AND_AGE if fell_short else _Asked.LEVEL
-            asks = self._asks(detail.effective, asked)
-        request.session[_LOGIN] = {"ticket": ticket, "asked": asked}
+            return await self._step_up(request, detail, _Asked.LEVEL)
+        request.session[_LOGIN] = {"ticket": ticket, "asked": _Asked.NOTHING}
+        return await self._authorize(request, {})
+
+    async def _step_up(self, request: Request, detail: ApprovalDetail, asked: _Asked) -> Response:
+        """Start a sign-in for `detail`'s review, asking the provider for `asked`."""
+        asks = self._asks(detail.effective, asked)
+        request.session[_LOGIN] = {"ticket": detail.ticket, "asked": asked}
         return await self._authorize(request, asks)
 
     async def _authorize(self, request: Request, asks: Mapping[str, str]) -> Response:
@@ -399,14 +400,15 @@ class _Desk:
             request.session[_SIGN_IN] = to_session(sign_in)  # a new sign-in, a new sid
         if ticket is None:  # a sign-in for the list
             return self._see(cast("str", page))
-        refused = self._qualify(sign_in, await self._detail(sign_in, ticket))
+        detail = await self._detail(sign_in, ticket)
+        refused = self._qualify(sign_in, detail)
         if refused is None:
             return self._see(f"/approvals/{ticket}")
         asked = login.get("asked")
-        if refused in _STEP_UP and asked in {_Asked.NOTHING, _Asked.LEVEL}:
-            if asked == _Asked.LEVEL:
-                request.session[_ASK_AGE] = ticket
-            return self._see(f"/login?{urlencode({'ticket': ticket})}")  # now asking for more
+        if refused in _STEP_UP and asked == _Asked.NOTHING:
+            return await self._step_up(request, detail, _Asked.LEVEL)
+        if refused in _STEP_UP and asked == _Asked.LEVEL:
+            return await self._step_up(request, detail, _Asked.LEVEL_AND_AGE)
         raise _refusal(refused)  # it asked for the level and the age and still fell short: never ask in a loop
 
     def _outranks(self, held: SignIn, new: SignIn, at: datetime) -> bool:

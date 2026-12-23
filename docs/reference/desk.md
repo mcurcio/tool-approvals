@@ -14,9 +14,9 @@ and the Web Push sending itself are configured as channels ([configuration](conf
 ```
 GET /approvals/T ─ no sign-in ─► /login?ticket=T ─► IdP (plain sign-in: who are you?) ─► /callback
    └ an approver of T's requirement, but short of its level or sign-in age
-        ─► /login?ticket=T ─► IdP with acr_values ─► /callback ─► the review page
+        ─► IdP with acr_values ─► /callback ─► the review page
               └ still short (the IdP reused an earlier sign-in)
-                   ─► /login?ticket=T ─► IdP with acr_values and max_age ─► /callback ─► the review page
+                   ─► IdP with acr_values and max_age ─► /callback ─► the review page
 POST /approvals/T  (approve | refuse, optional comment, the shown digest, the form token) ─► recorded ─► the page
 ```
 
@@ -181,6 +181,9 @@ would let an older sign-in count.
 - **`acr_values` honoured** with a stronger sign-in when asked, and `acr` set to the level actually met.
 - **`max_age` honoured** where the provider may reuse an earlier sign-in for a requested level, and
   `auth_time` set to the moment of the sign-in ceremony that met the requested level.
+  With a provider that proves only the requested level afresh, `auth_time` vouches for that level's step alone: a
+  weaker step under it (a password, say) may be as old as the provider's session. Let a level's own step be enough
+  for the answers it allows.
   A provider that reports an earlier ceremony's time for a stronger `acr`, or a stronger `acr` it did not just
   perform, defeats the step-up.
 - The groups claim's name equals the `claim` of every requirement's `approver_groups`
