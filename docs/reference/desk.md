@@ -14,17 +14,22 @@ and the Web Push sending itself are configured as channels ([configuration](conf
 ```
 GET /approvals/T ─ no sign-in ─► /login?ticket=T ─► IdP (plain sign-in: who are you?) ─► /callback
    └ an approver of T's requirement, but short of its level or sign-in age
-        ─► /login?ticket=T ─► IdP with acr_values and max_age ─► /callback ─► the review page
+        ─► IdP with acr_values ─► /callback ─► the review page
+              └ still short (the IdP reused an earlier sign-in)
+                   ─► IdP with acr_values and max_age ─► /callback ─► the review page
 POST /approvals/T  (approve | refuse, optional comment, the shown digest, the form token) ─► recorded ─► the page
 ```
 
 1. **Who is it?** Without a sign-in the desk cannot tell whether the person may see the Approval at all, so it
    first signs them in plainly.
 2. **Step up.** If they are in one of the requirement's approver groups but their sign-in is below its minimum
-   level or older than its `max_sign_in_age`, the desk sends them back to the identity provider once, asking for
-   `acr_values` (every `acr` of the requirement's minimum level, space-separated) and `max_age` (its
-   `max_sign_in_age` in seconds). A sign-in that asked for the requirement and still falls short is refused, never
-   asked for again in a loop.
+   level or older than its `max_sign_in_age`, the desk sends them back to the identity provider, asking for
+   `acr_values` (every `acr` of the requirement's minimum level, space-separated). A provider that proves that level
+   afresh each time asks only for it: one prompt. If the sign-in that comes back still falls short, the desk asks
+   once more, now with `max_age` too (the requirement's `max_sign_in_age` in seconds). `max_age` is not sent first
+   because it makes a provider discard a session older than that and ask for every weaker level again before this
+   one. What was asked decides nothing: the desk checks the `acr` and `auth_time` of every sign-in against the
+   requirement. One that asked for both and still falls short is refused, never asked for again in a loop.
 3. **Review.** The page shows the principal, server, tool and arguments, any other parameters, the agent's words (marked as not
    verified), the requirement, the answer deadline and the state. The arguments appear twice: the exact bytes the
    approval covers (what counts), and the same value re-rendered as indented JSON with sorted keys, so escapes or
@@ -174,7 +179,11 @@ would let an older sign-in count.
 - `acr`, `auth_time` and the groups claim in the **ID token** for scope `openid` alone: the desk asks for no
   other scope and does not call the UserInfo endpoint.
 - **`acr_values` honoured** with a stronger sign-in when asked, and `acr` set to the level actually met.
-- **`max_age` honoured**, and `auth_time` set to the moment of the sign-in ceremony that met the requested level.
+- **`max_age` honoured** where the provider may reuse an earlier sign-in for a requested level, and
+  `auth_time` set to the moment of the sign-in ceremony that met the requested level.
+  With a provider that proves only the requested level afresh, `auth_time` vouches for that level's step alone: a
+  weaker step under it (a password, say) may be as old as the provider's session. Let a level's own step be enough
+  for the answers it allows.
   A provider that reports an earlier ceremony's time for a stronger `acr`, or a stronger `acr` it did not just
   perform, defeats the step-up.
 - The groups claim's name equals the `claim` of every requirement's `approver_groups`
@@ -188,6 +197,7 @@ Map each `acr` value your provider issues to a level in `assurance`, weakest fir
 | | |
 |---|---|
 | Session | A signed cookie, `desk_session` (`Secure`, `HttpOnly`, `SameSite=Lax`), holding the sign-in: subject, groups, level and moment. Signed with HMAC-SHA-256 under `desk.session_key`; whoever holds that key can mint a qualifying session, so treat it as answer authority. Its `Max-Age` is the floor's `max_sign_in_age`: no older sign-in can answer anything |
+| Sign-in under way | A signed cookie per sign-in, `desk_sign_in.<state>` (`Secure`, `HttpOnly`, `SameSite=Lax`, sent only to `/callback`), holding its nonce, PKCE verifier and what it is for, under the same key. Sign-ins started side by side (an installed web app may load its start page and a notice's link at once) do not disturb each other. It lasts 10 minutes, the time a person has at the provider, and its callback removes it. It never makes an older sign-in count: `auth_time` decides that |
 | Form token | An HMAC with `desk.form_key` over the session, the ticket and the shown digest: the CSRF defence, and the binding of an answer to the page that showed it |
 | Both keys | At least 32 bytes each, separate, and the same on every replica |
 | HTTPS | The cookie is `Secure`, so serve `public_url` over HTTPS: a TLS-terminating proxy in front of the plain-HTTP approvers listener |
