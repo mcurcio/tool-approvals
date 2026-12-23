@@ -15,11 +15,12 @@
 <form method="post" action="{{ action }}" class="decision">
 <input type="hidden" name="digest" value="{{ digest }}">
 <input type="hidden" name="form_token" value="{{ form_token }}">
-<h1>Run {{ call_name() }}?</h1>
+<h1{% if long_name %} tabindex="0"{% endif %}>Run {{ call_name() }}?</h1>
 <p class="verdicts">
 <button type="submit" name="verdict" value="approve" class="approve">Approve</button>
 <button type="submit" name="verdict" value="refuse" class="refuse">Refuse</button>
 </p>
+<p class="extent">{{ extent }}</p>
 <details>
 <summary>Add a comment</summary>
 <p><label for="comment">Comment (shown to the agent on a refusal)</label></p>
@@ -33,6 +34,7 @@
 {% endif %}
 <dl class="facts">
 <div><dt>Agent</dt><dd><code>{{ detail.call.principal | visible }}</code></dd></div>
+<div><dt>Server</dt><dd><code>{{ detail.call.server | visible }}</code></dd></div>
 {% if form_token %}<div><dt>Answer within</dt><dd><time datetime="{{ detail.answer_deadline.isoformat(timespec="seconds") }}">{{ time_left }}</time> <span class="kind">by {{ deadline }}</span></dd></div>{% endif %}
 <div><dt>Requirement</dt><dd>{{ detail.effective.name | visible }}</dd></div>
 </dl>

@@ -202,7 +202,7 @@ sent: deleting an enum value is another breaking change, and answer C allowed on
 
 | Surface | Change |
 |---|---|
-| Desk review page | When there are other params, two more blocks after the arguments: "Other parameters, as sent (the approval covers these too)" and the same re-rendered, both as escaped text |
+| Desk review page | When there are other params, two more blocks: "Other parameters (the approval covers these too)", each by name, and "Other parameters, as sent (the approval covers these too)", both as escaped text |
 | Answers API | `ApprovalDetail.other_params = 12` (bytes, JSON text; empty when none). An integrated surface must show it |
 | Shown digest | Covers the identity's five fields, so an answer binds to the other params as well |
 | Events, webhooks, audit, logs | Nothing: the other params are never there, as arguments never are |

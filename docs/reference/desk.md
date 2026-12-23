@@ -28,12 +28,14 @@ POST /approvals/T  (approve | refuse, optional comment, the shown digest, the fo
 3. **Review.** The page opens with the question, "Run *tool* on *server*?", and the **Approve** and **Refuse**
    buttons under it. That block stays at the top of the window while the rest scrolls (except in a very low window, such
    as a phone on its side), so the call being answered is always beside its buttons; a very long tool name scrolls inside the block.
-   Below it come the agent, the time left to answer (as of when the page was made) with the deadline in UTC, the
+   Under the buttons, one line says how much there is to read below them ("5 arguments below, 92 characters").
+   Below it come the agent, the server, the time left to answer (as of when the page was made) with the deadline in UTC, the
    requirement, the arguments, any other parameters, and the agent's words (marked as not verified). The arguments
    appear twice: first each one by name, and last the exact bytes the approval covers (what counts), so escapes or
    layout in the bytes cannot hide what a value is. By name, a string shows as its own text and anything else as
-   indented JSON with sorted keys, marked with its kind (number, list and so on); one-line values come before longer
-   ones, so a long value cannot push a short one out of sight. When the call has other top-level params fields (`task`,
+   indented JSON with sorted keys, marked with its kind (number, list and so on); one-line values come first and the
+   longest last, so a long value cannot push a short one out of sight. A run of three or more blank lines shows as its
+   count, and a string that is empty, blank or has spaces at an end says so. When the call has other top-level params fields (`task`,
    `inputResponses`, `requestState` or any the gate does not know; never `_meta`), two more blocks show them the same
    two ways, headed "the approval covers these too". Everything the agent supplied is escaped text; control and
    direction-changing characters, and a combining mark at the start of a line or after whitespace, are shown as

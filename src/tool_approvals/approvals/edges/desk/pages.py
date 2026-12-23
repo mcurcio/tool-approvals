@@ -11,6 +11,7 @@ call's other params, when it has any, are shown the same two ways: the approval 
 The review answers without a script, so the times on it and on the list are as of the moment the page was made."""
 
 import json
+import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -50,6 +51,9 @@ _OUTCOMES: Final[Mapping[State, str]] = {
     State.USED: "This call was approved, and the approval has been used.",
     State.EXPIRED: "This approval has expired. The call will not run on it.",
 }
+_ONE_LINE: Final = 80  # the characters of a name and its value that still make one row
+_LONG_NAME: Final = 100  # a tool and server longer than this may scroll in the heading, so it takes keyboard focus
+_BLANK_LINES: Final = re.compile(r"\n(?:[^\S\n]*\n){3,}")  # three or more: shown as a count, so nothing hides below
 _WAITING: Final = "waiting"  # the page `here` names when the list is shown: its nav link is the current page
 
 
@@ -116,6 +120,8 @@ def review_page(  # noqa: PLR0913 (each a keyword)
         detail=detail,
         time_left=time_left(detail.answer_deadline, now),
         deadline=detail.answer_deadline.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+        extent=extent(detail),
+        long_name=len(detail.call.tool) + len(detail.call.server) > _LONG_NAME,
         outcome=_OUTCOMES[detail.state],
         arguments=parts(detail.call.arguments_json),
         arguments_sent=detail.call.arguments_json.decode(errors="replace"),
@@ -134,25 +140,61 @@ class Part:
     the number 5 never look alike."""
 
     name: str
-    kind: str  # "" for a string with text in it
+    kind: str  # for a string, only what the eye would miss (`_spacing`); else ""
     text: str
 
     @property
     def one_line(self) -> bool:
-        return "\n" not in self.text
+        """Whether it is short enough to sit on one row, and so comes before every longer one."""
+        return "\n" not in self.text and self._size <= _ONE_LINE
+
+    @property
+    def order(self) -> tuple[int, str]:
+        """Sorts the one-line parts first, by name, then the longer ones, shortest first."""
+        return (0 if self.one_line else self._size, self.name)
+
+    @property
+    def _size(self) -> int:
+        return len(self.name) + len(self.text)
 
 
 def parts(sent: bytes) -> list[Part]:
-    """The members of the sent JSON object, by name, those of one line first: a long value never pushes a short one
-    out of sight. Empty when the call has none."""
+    """The members of the sent JSON object, by name, the one-line ones first and the longest last: a long value
+    never pushes a short one out of sight. Empty when the call has none."""
     members: dict[str, object] = json.loads(sent) if sent else {}
-    return sorted((_part(name, value) for name, value in members.items()), key=lambda p: (not p.one_line, p.name))
+    return sorted((_part(name, value) for name, value in members.items()), key=lambda part: part.order)
 
 
 def _part(name: str, value: object) -> Part:
     if isinstance(value, str):
-        return Part(name, "" if value else "empty text", value)
+        return Part(name, _spacing(value), _BLANK_LINES.sub(_blank_lines_counted, value))
     return Part(name, _kind(value), json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False))
+
+
+def _spacing(text: str) -> str:
+    """What the eye would miss about a string: that it is empty or blank, or has blanks at an end (but for the one
+    line break that ends a text file)."""
+    if not text:
+        return "empty text"
+    if not text.strip():
+        return "only spaces"
+    ended = text.removesuffix("\n")
+    return "" if ended == ended.strip() else "starts or ends with spaces"
+
+
+def _blank_lines_counted(run: re.Match[str]) -> str:
+    return f"\n[{run[0].count(chr(10)) - 1} blank lines]\n"
+
+
+def extent(detail: ApprovalDetail) -> str:
+    """How much there is to read below the buttons: "2 arguments below, 31 characters"."""
+    call = detail.call
+    counts = [(len(parts(call.arguments_json)), "argument"), (len(parts(call.other_params_json)), "other parameter")]
+    named = [f"{count} {noun}{'' if count == 1 else 's'}" for count, noun in counts if count]
+    if not named:
+        return "No arguments."
+    characters = len((call.arguments_json + call.other_params_json).decode(errors="replace"))
+    return f"{' and '.join(named)} below, {characters:,} characters"
 
 
 def _kind(value: object) -> str:

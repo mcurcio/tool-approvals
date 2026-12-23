@@ -73,6 +73,43 @@ def test_each_argument_shows_by_name_the_one_line_ones_first() -> None:
     assert parts(b"{}") == parts(b"") == []
 
 
+def test_a_long_value_without_a_line_break_comes_after_every_short_one() -> None:
+    sent = {"a": "x" * 12_000, "b": "y" * 150, "n" * 200: 1, "force": True, "path": "/etc/passwd"}
+    assert [part.name for part in parts(json.dumps(sent).encode())] == ["force", "path", "b", "n" * 200, "a"]
+
+
+@pytest.mark.parametrize(
+    ("value", "kind", "shown"),
+    [
+        ("ls\n" + " \n" * 150 + "rm -rf /srv", "", "ls\n[150 blank lines]\nrm -rf /srv"),
+        ("a\n\n\nb\n", "", "a\n\n\nb\n"),  # two blank lines are only layout
+        (" ", "only spaces", " "),
+        ("/srv ", "starts or ends with spaces", "/srv "),
+    ],
+)
+def test_blanks_the_eye_would_miss_are_said(value: str, kind: str, shown: str) -> None:
+    assert parts(json.dumps({"v": value}).encode()) == [Part("v", kind, shown)]
+
+
+async def test_the_block_says_how_much_there_is_to_read_below_it() -> None:
+    params = b'{"name":"write","arguments":{"path":"/a","mode":1},"task":{"ttl":1}}'
+    async with memory_desk() as desk:
+        person = desk.person()
+        text = (await person.open(await desk.ticket(CallRef(AGENT, SERVER, params)))).text
+        bare = (await person.open(await desk.ticket(CallRef(AGENT, SERVER, b'{"name":"write","arguments":{}}')))).text
+    block = text[: text.index("</form>")]
+    assert "2 arguments and 1 other parameter below, 40 characters" in block
+    assert "No arguments." in bare
+
+
+async def test_a_long_tool_name_leaves_the_server_in_the_facts_and_scrolls_by_keyboard() -> None:
+    params = json.dumps({"name": "t" * 600, "arguments": {}}).encode()
+    async with memory_desk() as desk:
+        text = (await desk.person().open(await desk.ticket(CallRef(AGENT, SERVER, params)))).text
+    assert "<dt>Server</dt><dd><code>files</code></dd>" in text
+    assert '<h1 tabindex="0">' in text
+
+
 @pytest.mark.parametrize(
     ("left", "shown"),
     [
