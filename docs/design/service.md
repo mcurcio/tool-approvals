@@ -93,7 +93,7 @@ wait route's server name.
 | gate → policy | mTLS or bearer | the policy service's own (it receives arguments) |
 | gate → `:requests` | the gate's | `Request`, `Claim` |
 | wait server → `:requests` | the wait server's | `OpenWait`, `AwaitOutcome` (`CancelWait` later) |
-| browser → `:approvers` | OIDC code + PKCE forcing `acr_values` and `max_age`; a signed session cookie and a form token keyed by secrets all replicas share | list and review only requirements whose approver groups hold the user; answer as the desk surface |
+| browser → `:approvers` | OIDC code + PKCE asking for `acr_values`, then `max_age` too if the sign-in falls short; a signed session cookie and a form token keyed by secrets all replicas share | list and review only requirements whose approver groups hold the user; answer as the desk surface |
 | integrated surface → `:answers` | its own mTLS, bearer, or client-credentials JWT | review and answer only requirements that allow it; vouched assurance above its cap is refused |
 | operator → `:admin` | operator credential | audit report |
 | Approvals → channel | per-channel signing secret ([Standard Webhooks](https://www.standardwebhooks.com/)) | — |

@@ -69,9 +69,31 @@ async def test_a_weak_sign_in_is_asked_for_the_requirement_and_can_then_answer(d
     assert await _state(desk, ticket) == "approved"
     first, step_up = desk.idp.authorizations
     assert "acr_values" not in first
-    assert (step_up["acr_values"], step_up["max_age"]) == (OTP_ACR, str(int(HUMAN.max_sign_in_age.total_seconds())))
+    # The level alone: max_age too would make a provider ask for every weaker level again first.
+    assert step_up["acr_values"] == OTP_ACR
+    assert "max_age" not in step_up
     assert step_up["nonce"] != first["nonce"]
     assert step_up["state"] != first["state"]
+
+
+async def test_a_stale_session_steps_up_by_the_level_alone(desk: Desk) -> None:
+    """The provider's sign-in is older than the requirement allows: one request for the level is enough where the
+    provider proves that level afresh, so the desk does not also force a whole new sign-in."""
+    ticket = await desk.world.ticket()
+    assert await desk.person().answer(ticket, "approve", OLD, SignInScript(acr=PASSKEY_ACR)) == 303
+    assert await _state(desk, ticket) == "approved"
+    _, step_up = desk.idp.authorizations
+    assert step_up["acr_values"] == OTP_ACR
+    assert "max_age" not in step_up
+
+
+async def test_a_provider_that_reuses_an_old_sign_in_for_the_level_is_then_asked_for_the_age(desk: Desk) -> None:
+    ticket = await desk.world.ticket()
+    assert await desk.person().answer(ticket, "approve", OLD, OLD, SignInScript()) == 303
+    assert await _state(desk, ticket) == "approved"
+    _, level, both = desk.idp.authorizations
+    assert "max_age" not in level
+    assert (both["acr_values"], both["max_age"]) == (OTP_ACR, str(int(HUMAN.max_sign_in_age.total_seconds())))
 
 
 @pytest.mark.parametrize(
@@ -89,7 +111,8 @@ async def test_a_sign_in_that_still_falls_short_when_asked_is_refused(
     status = await person.answer(ticket, "approve", sign_in)
     assert status == 403
     assert refusal in person.browser.visited[-1].text
-    assert len(desk.idp.authorizations) == 2  # asked once, never in a loop
+    # Plainly, for the level, then for the level and the age: each once, never in a loop.
+    assert ["max_age" in asked for asked in desk.idp.authorizations] == [False, False, True]
     assert await _state(desk, ticket) == "waiting"
     # The session it left cannot open the review: the browser is sent to sign in again, asking the requirement.
     again = await person.browser.send("GET", person.review_url(ticket))

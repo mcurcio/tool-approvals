@@ -38,7 +38,7 @@ from tool_approvals.config.views import ListenerView
 _KID: Final = "scripted-idp"
 _ALG: Final = "ES256"
 _TOKEN_LIFETIME_S: Final = 300
-_MAX_HOPS: Final = 10
+_MAX_HOPS: Final = 12
 
 
 @dataclass(frozen=True, slots=True)
