@@ -143,7 +143,8 @@ subscribes with the push service its vendor runs, and the desk stores the subscr
 - **What is sent.** `approval.waiting` alone, as the CloudEvent JSON a `notices` webhook receives, encrypted for the
   browser (`aes128gcm`, RFC 8291). `TTL` is `give_up_after`, `Topic` is the ticket (a repeat of a notice replaces
   one not yet shown), and `Urgency` is `high`. A notice stays on the device after its Approval ends, until the
-  approver taps or dismisses it, and one held for an offline device can arrive after the Approval has ended.
+  approver taps or dismisses it, and one held for an offline device, or sent late after the channel was paused, can arrive
+  after the Approval has ended.
 - **Routing.** Each event goes to every subscription whose groups include one of the event's approver groups and
   that was last registered within `subscription_max_age` (default `30d`), by the database's clock. A subscription
   keeps the groups its approver held when registering it, so it lapses: approvers keep their notices by revisiting
