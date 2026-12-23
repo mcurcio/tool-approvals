@@ -4,8 +4,10 @@ provider, which sign-ins may answer, and every ID token the desk must refuse."""
 import base64
 import hashlib
 import json
+import time
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import itsdangerous
 import pytest
 
@@ -15,6 +17,7 @@ from tests.approvals.desk.memory_desk import memory_desk
 from tests.approvals.domain.examples import HUMAN, call_ref
 from tests.fixtures.oidc_provider import SignInScript
 from tool_approvals.approvals.edges.desk.app import SESSION_COOKIE
+from tool_approvals.approvals.edges.desk.under_way import SIGN_IN_COOKIE
 from tool_approvals.kernel.names import Ticket
 
 PASSWORD_ACR, OTP_ACR, PASSKEY_ACR = "1", "2", "3"  # the example scale; HUMAN asks for otp within 2 minutes
@@ -199,6 +202,70 @@ async def test_a_callback_without_a_sign_in_under_way_is_refused(desk: Desk) -> 
     person = desk.person()
     response = await person.browser.send("GET", f"{DESK_URL}/callback?code=x&state=y")
     assert response.status_code == 400
+
+
+# Sign-ins under way never disturb each other: an installed web app opened from a notice may load its start page and
+# the notice's link at once, and each starts a sign-in.
+
+
+async def _to_provider(person: DeskPerson, url: str) -> str:
+    """Follow `url` until the desk sends the browser to the provider: the provider's address, not yet opened."""
+    response = await person.browser.send("GET", url)
+    while (location := str(response.url.join(response.headers["location"]))).startswith(DESK_URL):
+        response = await person.browser.send("GET", location)
+    return location
+
+
+@pytest.mark.parametrize("notice_first", [True, False])
+async def test_a_notices_link_signs_in_while_the_list_is_signing_in_too(notice_first: bool) -> None:
+    async with memory_desk() as desk:
+        ticket = await desk.ticket()
+        person = desk.person()
+        urls = [person.review_url(ticket), f"{DESK_URL}/approvals"]
+        started = [await _to_provider(person, url) for url in (urls if notice_first else urls[::-1])]
+        pages = [await person.browser.visit(provider) for provider in started]
+        assert [page.status_code for page in pages] == [200, 200], [page.text for page in pages]
+        assert {str(page.url) for page in pages} == set(urls)
+
+
+async def test_a_sign_in_slower_than_the_session_still_completes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The person may take longer at the provider than a finished sign-in stays fresh."""
+    async with memory_desk() as desk:
+        ticket = await desk.ticket()
+        person = desk.person()
+        provider = await _to_provider(person, person.review_url(ticket))
+        now = time.time()
+        with monkeypatch.context() as later:
+            aged = int(now + SESSION_MAX_AGE.total_seconds() + 60)
+            later.setattr(itsdangerous.TimestampSigner, "get_timestamp", lambda _self: aged)
+            page = await person.browser.visit(provider)
+        assert (page.status_code, str(page.url)) == (200, person.review_url(ticket)), page.text
+
+
+async def test_a_sign_in_under_way_is_one_callbacks_and_bound_to_its_browser() -> None:
+    async with memory_desk() as desk:
+        ticket = await desk.ticket()
+        person, other = desk.person(), desk.person()
+        sent = await person.browser.send("GET", await _to_provider(person, person.review_url(ticket)))
+        callback = sent.headers["location"]
+        # Another browser, holding a sign-in of its own under way, cannot finish this one.
+        await _to_provider(other, other.review_url(ticket))
+        assert (await other.browser.send("GET", callback)).status_code == 400
+        assert (await person.browser.send("GET", callback)).status_code == 303
+        assert (await person.browser.send("GET", callback)).status_code == 400  # once
+
+
+async def test_a_sign_in_under_way_does_not_finish_another() -> None:
+    """The cookie of one sign-in under another's name: the state inside it is what counts."""
+    async with memory_desk() as desk:
+        ticket = await desk.ticket()
+        person = desk.person()
+        sent = await person.browser.send("GET", await _to_provider(person, person.review_url(ticket)))
+        (name,) = [cookie for cookie in person.browser.cookies if cookie.startswith(SIGN_IN_COOKIE)]
+        person.browser.cookies[f"{SIGN_IN_COOKIE}.forged"] = person.browser.cookies.pop(name)
+        code = httpx.URL(sent.headers["location"]).params["code"]
+        refused = await person.browser.send("GET", f"{DESK_URL}/callback?code={code}&state=forged")
+        assert refused.status_code == 403
 
 
 # A sign-in already held is never weakened by a sign-in the browser did not need (login CSRF): over the in-memory

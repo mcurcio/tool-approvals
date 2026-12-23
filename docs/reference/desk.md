@@ -197,6 +197,7 @@ Map each `acr` value your provider issues to a level in `assurance`, weakest fir
 | | |
 |---|---|
 | Session | A signed cookie, `desk_session` (`Secure`, `HttpOnly`, `SameSite=Lax`), holding the sign-in: subject, groups, level and moment. Signed with HMAC-SHA-256 under `desk.session_key`; whoever holds that key can mint a qualifying session, so treat it as answer authority. Its `Max-Age` is the floor's `max_sign_in_age`: no older sign-in can answer anything |
+| Sign-in under way | A signed cookie per sign-in, `desk_sign_in.<state>` (`Secure`, `HttpOnly`, `SameSite=Lax`, sent only to `/callback`), holding its nonce, PKCE verifier and what it is for, under the same key. Sign-ins started side by side (an installed web app may load its start page and a notice's link at once) do not disturb each other. It lasts 10 minutes, the time a person has at the provider, and its callback removes it. It never makes an older sign-in count: `auth_time` decides that |
 | Form token | An HMAC with `desk.form_key` over the session, the ticket and the shown digest: the CSRF defence, and the binding of an answer to the page that showed it |
 | Both keys | At least 32 bytes each, separate, and the same on every replica |
 | HTTPS | The cookie is `Secure`, so serve `public_url` over HTTPS: a TLS-terminating proxy in front of the plain-HTTP approvers listener |

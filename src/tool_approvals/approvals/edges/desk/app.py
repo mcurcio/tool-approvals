@@ -3,7 +3,7 @@ answers it, as the configured native surface.
 
 GET /login?ticket=: authorization code + PKCE S256, nonce, acr_values = the effective minimum level's acr values (and
 max_age = its max_sign_in_age only once a sign-in asked for the level alone fell short); the verifier, nonce, state
-and ticket wait in the signed session cookie (Authlib's state store) until the callback. Only an approver may read a
+and ticket wait in a signed cookie of that sign-in's own until the callback (under_way). Only an approver may read a
 requirement (AnswerService.review), so a browser without a sign-in first signs in plainly, to learn who it is; a
 sign-in that then falls short of the requirement is sent back asking for the level, then once more for the level and
 the age. GET /login?next=list with a sign-in already held: a 303 straight to the list, starting no sign-in.
@@ -51,7 +51,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from http import HTTPStatus
 from typing import Any, Final, cast
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 import itsdangerous
@@ -75,6 +75,7 @@ from tool_approvals.approvals.domain.approval import State
 from tool_approvals.approvals.edges.desk import pages
 from tool_approvals.approvals.edges.desk.sign_in import Client, SignIn, from_session, sign_in_of, to_session
 from tool_approvals.approvals.edges.desk.tokens import form_token, form_token_ok, push_token, push_token_ok
+from tool_approvals.approvals.edges.desk.under_way import SignInsUnderWay
 from tool_approvals.config.views import DeskView, IdpView
 from tool_approvals.kernel.names import Digest, Ticket, is_ticket
 from tool_approvals.kernel.requirements import AnswerError, AnswerFacts, AssuranceScale, Requirement, qualify
@@ -119,6 +120,7 @@ SESSION_COOKIE: Final = "desk_session"
 STYLESHEET_PATH: Final = "/desk.css"
 SCRIPT_PATH: Final = "/desk.js"
 LIST_PATH: Final = "/approvals"
+_CALLBACK_PATH: Final = "/callback"
 PUSH_PATH: Final = "/push"  # a 303 to NOTICES: the notices were once a page of their own here
 NOTICES: Final = f"{LIST_PATH}#notices"  # the list's notices section
 # The worker's default scope is its script's directory, SERVICE_WORKER_SCOPE: no page of the desk lies under it,
@@ -133,7 +135,7 @@ MANIFEST_MEDIA_TYPE: Final = "application/manifest+json"
 _SCRIPTED: Final = frozenset({LIST_PATH, SERVICE_WORKER_PATH})
 JAVASCRIPT: Final = "text/javascript"  # RFC 9239
 _IDP: Final = "idp"  # the one Authlib client's name (its state keys in the session carry it)
-# The session key of the sign-in under way: what it is for (a ticket's review, or the list, which answers nothing:
+# In a sign-in under way (SignInsUnderWay): what it is for (a ticket's review, or the list, which answers nothing:
 # "next" = "list"), and what it asked the provider for ("asked", an _Asked).
 _LOGIN: Final = "login"
 _NEXT_LIST: Final = "list"
@@ -180,7 +182,7 @@ def desk_app(  # noqa: PLR0913, PLR0917 (milestone 3 adds the list and push)
     routes = _Desk(answers, desk, idp, scale, listed=waiting is not None, pushed=push is not None)
     served: list[BaseRoute] = [
         Route("/login", routes.login, methods=["GET"]),
-        Route("/callback", routes.callback, methods=["GET"]),
+        Route(_CALLBACK_PATH, routes.callback, methods=["GET"]),
         Route("/approvals/{ticket}", routes.review, methods=["GET"]),
         Route("/approvals/{ticket}", routes.answer, methods=["POST"]),
         Route(STYLESHEET_PATH, _stylesheet, methods=["GET"]),
@@ -290,6 +292,11 @@ def _web_app_routes(desk: DeskView) -> list[BaseRoute]:
     ]
 
 
+def _with_session(request: Request, session: dict[str, object]) -> Request:
+    """`request` with `session` in place of the browser's session: Authlib keeps a sign-in's state there."""
+    return Request({**request.scope, "session": session}, request.receive)
+
+
 def _icon_url(base: str, index: int) -> str:
     return f"{base}{ICONS_PATH}/{index}"
 
@@ -326,6 +333,7 @@ class _Desk:
         self._next: dict[str, str] = {_NEXT_LIST: LIST_PATH} if listed else {}
         self._client = Client(idp.issuer, idp.client_id, idp.groups_claim)
         self._base = desk.public_url.rstrip("/")
+        self._under_way = SignInsUnderWay(desk.session_key, f"{urlsplit(self._base).path}{_CALLBACK_PATH}")
         # Every page's navigation: the list, and its notices section with push (None without the list).
         notices = f"{self._base}{NOTICES}" if pushed else None
         self._nav = pages.Nav(f"{self._base}{LIST_PATH}", notices) if listed else None
@@ -346,8 +354,7 @@ class _Desk:
                 # Already signed in: never a new sign-in that could replace this one (login CSRF).
                 return self._see(self._next[page])
             # The list answers nothing: a plain sign-in, to learn who it is.
-            request.session[_LOGIN] = {"next": page, "asked": _Asked.NOTHING}
-            return await self._authorize(request, {})
+            return await self._authorize(request, {"next": page, "asked": _Asked.NOTHING}, {})
         ticket = _ticket(request.query_params.get("ticket", ""))
         sign_in = self._signed_in(request)
         detail = None if sign_in is None else await self._review(sign_in, ticket)
@@ -356,20 +363,27 @@ class _Desk:
         # Without a sign-in (or as one no approver of it), the requirement cannot be read: sign in plainly first.
         if isinstance(detail, ApprovalDetail):
             return await self._step_up(request, detail, _Asked.LEVEL)
-        request.session[_LOGIN] = {"ticket": ticket, "asked": _Asked.NOTHING}
-        return await self._authorize(request, {})
+        return await self._authorize(request, {"ticket": ticket, "asked": _Asked.NOTHING}, {})
 
     async def _step_up(self, request: Request, detail: ApprovalDetail, asked: _Asked) -> Response:
         """Start a sign-in for `detail`'s review, asking the provider for `asked`."""
         asks = self._asks(detail.effective, asked)
-        request.session[_LOGIN] = {"ticket": detail.ticket, "asked": asked}
-        return await self._authorize(request, asks)
+        return await self._authorize(request, {"ticket": detail.ticket, "asked": asked}, asks)
 
-    async def _authorize(self, request: Request, asks: Mapping[str, str]) -> Response:
+    async def _authorize(self, request: Request, login: Mapping[str, str], asks: Mapping[str, str]) -> Response:
+        state = secrets.token_urlsafe(24)
+        attempt: dict[str, object] = {_LOGIN: dict(login)}
         try:
-            return cast("Response", await self._idp.authorize_redirect(request, f"{self._base}/callback", **asks))
+            sent = cast(
+                "Response",
+                await self._idp.authorize_redirect(
+                    _with_session(request, attempt), f"{self._base}{_CALLBACK_PATH}", state=state, **asks
+                ),
+            )
         except httpx.HTTPError as failed:
             raise HTTPException(502, "The identity provider did not answer.") from failed
+        self._under_way.keep(sent, state, attempt)
+        return sent
 
     def _asks(self, requirement: Requirement, asked: _Asked) -> dict[str, str]:
         """acr_values for `requirement`'s minimum level, and with LEVEL_AND_AGE max_age for its sign-in age."""
@@ -383,12 +397,23 @@ class _Desk:
 
     # GET /callback
     async def callback(self, request: Request) -> Response:
-        login = request.session.pop(_LOGIN, None)
-        if not isinstance(login, dict):
+        state = request.query_params.get("state", "")
+        attempt = self._under_way.find(request, state)
+        login = None if attempt is None else attempt.get(_LOGIN)
+        if attempt is None or not isinstance(login, dict):
             raise HTTPException(400, "No sign-in is under way: open the approval's link again.")
+        try:
+            finished = await self._finish(request, attempt, login)
+        except HTTPException as stop:
+            finished = await self.stopped(request, stop)
+        self._under_way.drop(finished, state)
+        return finished
+
+    async def _finish(self, request: Request, attempt: dict[str, object], login: Mapping[str, object]) -> Response:
+        """The sign-in `attempt` started, back from the provider: where it leads, or the refusal it raises."""
         page = self._next.get(str(login.get("next", "")))
         ticket = None if page is not None else _ticket(str(login.get("ticket", "")))
-        claims = await self._verified_claims(request)
+        claims = await self._verified_claims(_with_session(request, attempt))
         received = datetime.now(UTC)
         sign_in = sign_in_of(claims, self._client, self._scale, received, secrets.token_urlsafe(18))
         if not isinstance(sign_in, SignIn):
