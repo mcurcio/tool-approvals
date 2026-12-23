@@ -35,8 +35,8 @@
 <dl class="facts">
 <div><dt>Agent</dt><dd><code>{{ detail.call.principal | visible }}</code></dd></div>
 <div><dt>Server</dt><dd><code>{{ detail.call.server | visible }}</code></dd></div>
-{% if form_token %}<div><dt>Answer within</dt><dd><time datetime="{{ detail.answer_deadline.isoformat(timespec="seconds") }}">{{ time_left }}</time> <span class="kind">by {{ deadline }}</span></dd></div>{% endif %}
 <div><dt>Requirement</dt><dd>{{ detail.effective.name | visible }}</dd></div>
+{% if form_token %}<div><dt>Answer within</dt><dd><time datetime="{{ detail.answer_deadline.isoformat(timespec="seconds") }}">{{ time_left }}</time> <span class="kind">by {{ deadline }}</span></dd></div>{% endif %}
 </dl>
 {% if form_token %}<p class="lede">Approve lets exactly this call run, once; refuse stops it.</p>{% endif %}
 <h2>Arguments</h2>

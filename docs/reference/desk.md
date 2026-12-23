@@ -29,8 +29,8 @@ POST /approvals/T  (approve | refuse, optional comment, the shown digest, the fo
    buttons under it. That block stays at the top of the window while the rest scrolls (except in a very low window, such
    as a phone on its side), so the call being answered is always beside its buttons; a very long tool name scrolls inside the block.
    Under the buttons, one line says how much there is to read below them ("5 arguments below, 92 characters").
-   Below it come the agent, the server, the time left to answer (as of when the page was made) with the deadline in UTC, the
-   requirement, the arguments, any other parameters, and the agent's words (marked as not verified). The arguments
+   Below it come the agent, the server, the requirement, the time left to answer (as of when the page was made) with the
+   deadline in UTC, the arguments, any other parameters, and the agent's words (marked as not verified). The arguments
    appear twice: first each one by name, and last the exact bytes the approval covers (what counts), so escapes or
    layout in the bytes cannot hide what a value is. By name, a string shows as its own text and anything else as
    indented JSON with sorted keys, marked with its kind (number, list and so on); one-line values come first and the
