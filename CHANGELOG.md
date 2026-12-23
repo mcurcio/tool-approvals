@@ -1,3 +1,15 @@
+## [0.10.0](https://github.com/mcurcio/tool-approvals/compare/v0.9.1...v0.10.0) (2026-12-23)
+
+### Features
+
+* **desk:** put Approve and Refuse at the top of the review ([b37028c](https://github.com/mcurcio/tool-approvals/commit/b37028c2dc95a00622b53cf8e5def38699bfced0))
+
+### Bug Fixes
+
+* **desk:** keep each sign-in under way apart from the others ([80051d9](https://github.com/mcurcio/tool-approvals/commit/80051d98199dd368227933ee3f4eabfbe3784a67))
+* **desk:** keep long and blank text from hiding part of a call ([3927b80](https://github.com/mcurcio/tool-approvals/commit/3927b80d45594bb4705135810b39db7a7356a2f2))
+* **desk:** step up with one prompt instead of two ([24c6e3d](https://github.com/mcurcio/tool-approvals/commit/24c6e3da6d967ba1cf8dc3f13dd61e3aa958925b))
+
 ## [0.9.1](https://github.com/mcurcio/tool-approvals/compare/v0.9.0...v0.9.1) (2026-12-22)
 
 ### Dependencies
