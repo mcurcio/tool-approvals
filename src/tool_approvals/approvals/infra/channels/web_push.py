@@ -1,10 +1,10 @@
-"""The Web Push channel (milestone 3): approval.waiting and approval.resolved, encrypted per RFC 8291 (aes128gcm)
+"""The Web Push channel (milestone 3): approval.waiting alone, encrypted per RFC 8291 (aes128gcm)
 and authorised with VAPID (RFC 8292), to every subscription the event's approver groups route to; sent only to
 endpoints under the configured push origins.
 
 The payload is the same CloudEvent JSON a `notices` webhook receives (ApprovalNotice data). Headers: `TTL` = the
-give-up horizon in seconds, `Topic` = the ticket (a later notice for the same Approval replaces an undelivered
-one), `Urgency` = high for approval.waiting, normal otherwise. The VAPID JWT's `aud` is the endpoint's origin and
+give-up horizon in seconds, `Topic` = the ticket (a repeat of the same notice replaces an undelivered
+one), `Urgency` = high. The VAPID JWT's `aud` is the endpoint's origin and
 its `sub` the configured subject.
 
 Status → outcome: 2xx delivered; 404 and 410 gone (the subscription is deleted); 429 and 5xx retry; 401 and 403
@@ -31,7 +31,7 @@ from py_vapid import Vapid02
 
 from tool_approvals.approvals.app.delivery import Delivered, Gone, Misconfigured, Rejected, Retry, SendOutcome
 from tool_approvals.approvals.app.ports import CommittedEvent
-from tool_approvals.approvals.app.records import Audience, EventType, event_type
+from tool_approvals.approvals.app.records import Audience, event_type
 from tool_approvals.approvals.domain.push import PushSubscription
 from tool_approvals.contract_mapping.events import cloudevent
 
@@ -130,7 +130,7 @@ class WebPushService:
             # Registration refuses such an endpoint; one kept from before the push origins changed is skipped.
             _log.warning("delivery: a push subscription outside the configured push origins was skipped")
             return Delivered()
-        kind = event_type(Audience.NOTICES, event.kind)
+        kind = event_type(Audience.PUSH, event.kind)
         if kind is None:  # pragma: no cover - the delivery loop never sends what the channel is not sent
             raise ValueError(f"Web Push is not sent {event.kind}")
         body = cloudevent(event, kind, self._public_url, notices=True)
@@ -149,7 +149,7 @@ class WebPushService:
             "content-type": "application/octet-stream",
             "ttl": str(self._ttl),
             "topic": event.ticket,
-            "urgency": "high" if kind is EventType.WAITING else "normal",
+            "urgency": "high",
         }
         seconds = self._attempt_timeout.total_seconds()
         try:

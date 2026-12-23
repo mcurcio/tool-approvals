@@ -1,6 +1,6 @@
-// The desk's service worker: shows a notice for approval.waiting, replaces it (same tag: the ticket) for
-// approval.resolved, and opens the Approval's review on a click. A link that is not this desk's own is never
-// opened: the desk's list is opened instead.
+// The desk's service worker: shows a notice for approval.waiting, the only event Web Push is sent (a repeat of it
+// replaces it: same tag, the ticket), and opens the Approval's review on a click. A link that is not this desk's own
+// is never opened: the desk's list is opened instead.
 "use strict";
 
 // The worker's scope is the desk's push directory (<desk>/push/): the desk itself is one level up.
@@ -26,11 +26,9 @@ self.addEventListener("push", (event) => {
   const data = notice && typeof notice.data === "object" && notice.data ? notice.data : {};
   const ticket = String(data.ticket || "");
   const link = deskLink(data.deskLink || data.desk_link);
-  const resolved = notice.type === "approval.resolved";
-  const title = resolved ? "No longer waiting" : "An approval is waiting";
   const body = [data.principal, data.server, data.tool].filter((part) => part).map(String).join(" · ");
   event.waitUntil(
-    self.registration.showNotification(title, {
+    self.registration.showNotification("An approval is waiting", {
       body,
       tag: ticket || undefined,
       renotify: false,

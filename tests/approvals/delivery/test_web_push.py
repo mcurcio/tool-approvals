@@ -16,7 +16,6 @@ from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
 from tests.approvals.delivery.fakes import APPROVERS, DESK_URL, committed
 from tool_approvals.approvals.app.delivery import Delivered, Gone, Misconfigured, Rejected, Retry, SendOutcome
-from tool_approvals.approvals.domain.approval import EventKind
 from tool_approvals.approvals.domain.push import PushSubscription
 from tool_approvals.approvals.infra.channels.web_push import (
     WebPushService,
@@ -139,14 +138,6 @@ async def test_the_payload_decrypts_to_the_notice_cloudevent_and_the_vapid_jwt_v
     assert claims["aud"] == "https://push.example.com"
     assert claims["sub"] == "mailto:approvers@example.com"
     assert claims["exp"] == int(NOW) + 12 * 3600
-
-
-async def test_a_resolved_notice_is_normal_urgency() -> None:
-    agent = UserAgent()
-    requests, transport = recording()
-    await service(transport).push(agent.subscription, committed(6, EventKind.EXPIRED))
-    assert requests[0].headers["urgency"] == "normal"
-    assert json.loads(agent.decrypt(requests[0].content))["type"] == "approval.resolved"
 
 
 async def test_an_endpoint_on_a_non_default_port_is_signed_for_its_own_origin() -> None:

@@ -141,19 +141,20 @@ def test_a_snapshot_of_an_unknown_version_is_refused() -> None:
 
 
 @pytest.mark.parametrize(
-    ("kind", "notices", "audit"),
+    ("kind", "push", "notices", "audit"),
     [
-        (EventKind.OPENED, EventType.WAITING, EventType.WAITING),
-        (EventKind.WORDED, None, EventType.WORDED),
-        (EventKind.APPROVED, EventType.RESOLVED, EventType.ANSWERED),
-        (EventKind.REFUSED, EventType.RESOLVED, EventType.ANSWERED),
-        (EventKind.USED, None, EventType.USED),
-        (EventKind.EXPIRED, EventType.RESOLVED, EventType.EXPIRED),
+        (EventKind.OPENED, EventType.WAITING, EventType.WAITING, EventType.WAITING),
+        (EventKind.WORDED, None, None, EventType.WORDED),
+        (EventKind.APPROVED, None, EventType.RESOLVED, EventType.ANSWERED),
+        (EventKind.REFUSED, None, EventType.RESOLVED, EventType.ANSWERED),
+        (EventKind.USED, None, None, EventType.USED),
+        (EventKind.EXPIRED, None, EventType.RESOLVED, EventType.EXPIRED),
     ],
 )
 def test_each_stored_kind_has_its_type_per_audience(
-    kind: EventKind, notices: EventType | None, audit: EventType
+    kind: EventKind, push: EventType | None, notices: EventType | None, audit: EventType
 ) -> None:
+    assert event_type(Audience.PUSH, kind) == push
     assert event_type(Audience.NOTICES, kind) == notices
     assert event_type(Audience.AUDIT, kind) == audit
 

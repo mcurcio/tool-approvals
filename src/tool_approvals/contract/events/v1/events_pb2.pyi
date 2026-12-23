@@ -42,8 +42,8 @@ Global___Verdict: _TypeAlias = Verdict  # noqa: Y015
 
 @_typing.final
 class ApprovalNotice(_message.Message):
-    """The data of `approval.waiting` and `approval.resolved`, sent to notice channels and Web Push: routing data and the
-    desk link only.
+    """The data of `approval.waiting`, sent to notice channels and Web Push, and of `approval.resolved`, sent to notice
+    channels: routing data and the desk link only.
     """
 
     DESCRIPTOR: _descriptor.Descriptor

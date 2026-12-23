@@ -2,7 +2,7 @@
 
 Its own aggregate: `PushSubscriptionRepository` (approvals.app.ports) stores it, keyed by the endpoint; the
 persistence layer writes its audit columns (created and last changed, when and by whom). The Web Push channel sends
-`approval.waiting` and `approval.resolved` notices to every subscription whose groups meet the event's approver
+`approval.waiting` notices to every subscription whose groups meet the event's approver
 groups, and deletes one the push service answers 404 or 410 for.
 """
 
