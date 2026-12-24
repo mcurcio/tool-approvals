@@ -44,7 +44,7 @@ The Python packages, what each may import, what each module promises, and how Ap
 | Form token | The desk's signed proof that an answer comes from the page that showed this digest |
 | Cursor | One channel's delivery position (the last delivered event id) |
 | Commit-order lock, channel lock | See [Postgres mechanics](#postgres-mechanics) |
-| Sign-in moment | The earlier of the identity provider's `auth_time` and the desk's receipt of the token |
+| Sign-in moment | The earlier of the identity provider's `auth_time` and the desk's receipt of the token, or the level's proof time (`proved_at`) when that is earlier still |
 | Conformance suite | Black-box tests a gateway's wiring must pass |
 
 ## The module map
@@ -194,7 +194,8 @@ so a wait racing an answer or a deadline conflicts and retries.
 | Stored kinds and states | Postgres enum types. A new value (`ALTER TYPE ... ADD VALUE`) is a contract migration: a release reading a value it does not know fails on load, so the value is added once every running release reads it, and written only after that (`scripts/check_migrations.py` refuses it in an expand migration). A new state with a deadline also changes the generated column, a contract migration |
 
 **Identity-provider premise for integrators:** `auth_time` must be the time of the sign-in ceremony that met the
-requested level. An identity provider that reuses an earlier ceremony for a higher `acr` breaks the step-up.
+requested level. An identity provider that reuses an earlier ceremony for a higher `acr` breaks the step-up,
+unless the level's `proved_at` names when it was proved.
 
 ## Language, libraries, packaging, release
 

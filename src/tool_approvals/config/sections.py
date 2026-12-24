@@ -29,7 +29,7 @@ from pydantic import (
 from tool_approvals.config.patterns import compile_pattern
 from tool_approvals.kernel.methods import Method
 from tool_approvals.kernel.names import AssuranceName, RequirementName, SurfaceName
-from tool_approvals.kernel.requirements import AssuranceLevel, Floor, GroupRef, Requirement, SurfaceRule
+from tool_approvals.kernel.requirements import AssuranceLevel, Floor, GroupRef, ProvedAt, Requirement, SurfaceRule
 from tool_approvals.kernel.whitelists import value_of
 
 NO_APPROVAL: Final = "none"  # a policy rule's `require` (or the default) asking for no approval
@@ -149,12 +149,22 @@ class RegistryEntry(Section):
         return kinds[0].model_validate(value)
 
 
+class ProvedAtSection(Section):
+    claim: Text
+    keys: Annotated[tuple[Text, ...], Field(min_length=1)]
+
+    def kernel(self) -> ProvedAt:
+        return ProvedAt(self.claim, frozenset(self.keys))
+
+
 class Level(Section):
     name: Text
     acr: tuple[Text, ...]
+    proved_at: ProvedAtSection | None = None
 
     def kernel(self) -> AssuranceLevel:
-        return AssuranceLevel(AssuranceName(self.name), frozenset(self.acr))
+        proved_at = None if self.proved_at is None else self.proved_at.kernel()
+        return AssuranceLevel(AssuranceName(self.name), frozenset(self.acr), proved_at)
 
 
 class FloorSection(Section):

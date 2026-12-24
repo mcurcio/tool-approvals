@@ -2,17 +2,20 @@
 answers it, as the configured native surface.
 
 GET /login?ticket=: authorization code + PKCE S256, nonce, acr_values = the effective minimum level's acr values (and
-max_age = its max_sign_in_age only once a sign-in asked for the level alone fell short); the verifier, nonce, state
-and ticket wait in a signed cookie of that sign-in's own until the callback (under_way). Only an approver may read a
-requirement (AnswerService.review), so a browser without a sign-in first signs in plainly, to learn who it is; a
-sign-in that then falls short of the requirement is sent back asking for the level, then once more for the level and
-the age. GET /login?next=list with a sign-in already held: a 303 straight to the list, starting no sign-in.
+only once a sign-in asked for the level alone fell short, a whole new sign-in: max_age = its max_sign_in_age, or
+prompt=login where a level that meets it has proved_at); the verifier, nonce, state and ticket wait in a signed cookie
+of that sign-in's own until the callback (under_way). Only an approver may read a requirement (AnswerService.review),
+so a browser without a sign-in first signs in plainly, to learn who it is; a sign-in that then falls short of the
+requirement is sent back asking for the level, then once more for the level anew. GET /login?next=list with a sign-in
+already held: a 303 straight to the list, starting no sign-in.
 GET /callback: iss; aud and azp (if present) = client_id; nonce; acr on the scale; auth_time present and not in the
-future; sign-in moment = min(auth_time, receipt). Session (HMAC-SHA-256 signed, Secure, HttpOnly, SameSite=Lax,
-Max-Age the longest sign-in age a requirement may allow): sid, sub, groups, level, moment. A new sign-in never
-replaces a still-fresh one (younger than that Max-Age) of a higher level: a sign-in a third party started (login
-CSRF) cannot weaken a stepped-up one. A sign-in that asked for the level and the age and still falls short of the
-requirement is refused here.
+future; at a level with proved_at, a proof time present and not in the future; sign-in moment = the earliest of
+auth_time, that proof time and the receipt. Session (HMAC-SHA-256 signed, Secure, HttpOnly, SameSite=Lax,
+Max-Age the longest sign-in age a requirement may allow): sid, sub, groups, level, moment, and the
+proved_at that moment was measured under: once the setting differs, the sign-in no longer counts. A new sign-in never
+replaces a still-fresh one (younger than that Max-Age) of a higher level: a sign-in a third party started (login CSRF)
+cannot weaken a stepped-up one. A sign-in that asked for the level anew and still falls short of the requirement is
+refused here.
 GET /approvals/{ticket}: the review when the session qualifies, else /login; words and arguments as escaped text.
 POST /approvals/{ticket}: verdict, comment, digest, form_token → AnswerService.answer.
 Both answer with Cache-Control: no-store, so no cache keeps a review or an answer.
@@ -96,9 +99,9 @@ class _Asked(StrEnum):
     NOTHING = "nothing"  # a plain sign-in: who is it?
     # The level (acr_values). First, because max_age makes a provider discard its whole session once it is older: it
     # then asks for every weaker level again before this one (a password, then the passkey). Nothing rests on what
-    # was asked: every sign-in's acr and auth_time are checked against the requirement when it comes back.
+    # was asked: every sign-in's acr and times are checked against the requirement when it comes back.
     LEVEL = "level"
-    LEVEL_AND_AGE = "level-and-age"  # max_age too, for a provider that reused an earlier sign-in for the level
+    LEVEL_ANEW = "level-anew"  # the level by a whole new sign-in, for a provider that reused an earlier one for it
 
 
 _POLICY_START: Final = ("default-src 'none'",)
@@ -386,12 +389,17 @@ class _Desk:
         return sent
 
     def _asks(self, requirement: Requirement, asked: _Asked) -> dict[str, str]:
-        """acr_values for `requirement`'s minimum level, and with LEVEL_AND_AGE max_age for its sign-in age."""
-        level = next((level for level in self._scale.levels if level.name == requirement.min_assurance), None)
-        if level is None:  # a snapshot naming a level since removed: no sign-in can qualify
+        """acr_values for `requirement`'s minimum level, and with LEVEL_ANEW what makes the provider sign the person
+        in anew: max_age for the requirement's sign-in age, or prompt=login where a level that meets it has proved_at
+        (a provider measures max_age from auth_time, so one that is newer than the proof would reuse the old proof)."""
+        rank = self._scale.rank(requirement.min_assurance)
+        if rank is None:  # a snapshot naming a level since removed: no sign-in can qualify
             raise HTTPException(403, "Its assurance level is not configured.")
-        asks = {"acr_values": " ".join(sorted(level.acr))}
-        if asked is _Asked.LEVEL_AND_AGE:
+        sufficient = self._scale.levels[rank:]
+        asks = {"acr_values": " ".join(sorted(sufficient[0].acr))}
+        if asked is _Asked.LEVEL_ANEW and any(level.proved_at is not None for level in sufficient):
+            asks["prompt"] = "login"
+        elif asked is _Asked.LEVEL_ANEW:
             asks["max_age"] = str(int(requirement.max_sign_in_age.total_seconds()))
         return asks
 
@@ -433,8 +441,8 @@ class _Desk:
         if refused in _STEP_UP and asked == _Asked.NOTHING:
             return await self._step_up(request, detail, _Asked.LEVEL)
         if refused in _STEP_UP and asked == _Asked.LEVEL:
-            return await self._step_up(request, detail, _Asked.LEVEL_AND_AGE)
-        raise _refusal(refused)  # it asked for the level and the age and still fell short: never ask in a loop
+            return await self._step_up(request, detail, _Asked.LEVEL_ANEW)
+        raise _refusal(refused)  # it asked for the level anew and still fell short: never ask in a loop
 
     def _outranks(self, held: SignIn, new: SignIn, at: datetime) -> bool:
         """Whether `held` is still fresh at `at` (younger than the session's max age, the longest sign-in age a
@@ -605,7 +613,7 @@ class _Desk:
         return sign_in, body
 
     def _signed_in(self, request: Request) -> SignIn | None:
-        return from_session(request.session.get(_SIGN_IN), self._client)
+        return from_session(request.session.get(_SIGN_IN), self._client, self._scale)
 
     def _facts(self, sign_in: SignIn) -> AnswerFacts:
         return AnswerFacts(

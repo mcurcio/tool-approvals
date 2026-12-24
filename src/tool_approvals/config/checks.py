@@ -66,6 +66,14 @@ def _assurance(cfg: "ConfigFile") -> Iterator[str]:
         yield f"assurance: the level {name!r} is named twice"
     for acr in _repeated([acr for level in levels for acr in level.acr]):
         yield f"assurance: the acr {acr!r} is listed twice"
+    timed: str | None = None  # the nearest weaker level with proved_at
+    for level in levels:
+        if level.proved_at is not None:
+            timed = level.name
+            for key in _repeated(list(level.proved_at.keys)):
+                yield f"assurance: the level {level.name!r} names the proved_at key {key!r} twice"
+        elif timed is not None:  # its sign-ins meet the weaker level's requirements, with no proof time
+            yield f"assurance: the level {level.name!r} needs proved_at, as the weaker level {timed!r} has it"
 
 
 def _level(cfg: "ConfigFile", where: str, name: str) -> Iterator[str]:

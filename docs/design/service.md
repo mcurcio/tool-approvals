@@ -93,7 +93,7 @@ wait route's server name.
 | gate → policy | mTLS or bearer | the policy service's own (it receives arguments) |
 | gate → `:requests` | the gate's | `Request`, `Claim` |
 | wait server → `:requests` | the wait server's | `OpenWait`, `AwaitOutcome` (`CancelWait` later) |
-| browser → `:approvers` | OIDC code + PKCE asking for `acr_values`, then `max_age` too if the sign-in falls short; a signed session cookie and a form token keyed by secrets all replicas share | list and review only requirements whose approver groups hold the user; answer as the desk surface |
+| browser → `:approvers` | OIDC code + PKCE asking for `acr_values`, then for a new sign-in (`max_age` or `prompt=login`) if it falls short; a signed session cookie and a form token keyed by secrets all replicas share | list and review only requirements whose approver groups hold the user; answer as the desk surface |
 | integrated surface → `:answers` | its own mTLS, bearer, or client-credentials JWT | review and answer only requirements that allow it; vouched assurance above its cap is refused |
 | operator → `:admin` | operator credential | audit report |
 | Approvals → channel | per-channel signing secret ([Standard Webhooks](https://www.standardwebhooks.com/)) | — |
@@ -195,7 +195,7 @@ when they differ, so a yes counts only for what was shown.
 
 **One clock** judges every deadline and sign-in age: the database's transaction time. There is no skew
 allowance: the **sign-in moment** is the earlier of the identity provider's `auth_time` and the desk's own receipt
-of the token, because an allowance added to the age would let a sign-in older than `maxSignInAge` count.
+of the token (or the level's proof time, `proved_at`, when earlier still), because an allowance added to the age would let a sign-in older than `maxSignInAge` count.
 
 **Retention:** an ended Approval, with its events, waits and answer, is deleted at its end + `retention`. Startup
 refuses a retention shorter than the longest answer deadline plus use window of a requirement (the longest a Wait

@@ -3,6 +3,7 @@ browser reaches the desk in process (at its public URL) and the provider over th
 
 import secrets
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Final
@@ -18,6 +19,7 @@ from tests.fixtures.oidc_provider import ScriptedIdp
 from tests.fixtures.ports import free_port
 from tool_approvals.approvals.edges.desk.app import desk_app
 from tool_approvals.config.views import DeskView, IdpView
+from tool_approvals.kernel.requirements import AssuranceScale
 
 DESK_URL: Final = "https://desk.test"
 CLIENT_ID: Final = "desk-client"
@@ -37,13 +39,19 @@ class Desk:
         return DeskPerson(self.http, self.idp, DESK_URL)
 
 
-@pytest.fixture
-async def desk() -> AsyncIterator[Desk]:
+@asynccontextmanager
+async def sql_desk(scale: AssuranceScale = SCALE) -> AsyncIterator[Desk]:
     port = free_port()
     secret = secrets.token_urlsafe(24)
     idp = ScriptedIdp(f"http://127.0.0.1:{port}", CLIENT_ID, secret, f"{DESK_URL}/callback", GROUPS_CLAIM)
     view = DeskView(DESK_RULE, DESK_URL, secrets.token_bytes(32), secrets.token_bytes(32), SESSION_MAX_AGE)
     async with store_world(empty_database()) as world, idp.serving("127.0.0.1", port):
-        app = desk_app(world.answers, view, IdpView(idp.issuer, CLIENT_ID, secret, GROUPS_CLAIM), SCALE)
+        app = desk_app(world.answers, view, IdpView(idp.issuer, CLIENT_ID, secret, GROUPS_CLAIM), scale)
         async with httpx.AsyncClient(mounts={DESK_URL: httpx.ASGITransport(app)}, timeout=10) as http:
             yield Desk(world, idp, view, http)
+
+
+@pytest.fixture
+async def desk() -> AsyncIterator[Desk]:
+    async with sql_desk() as served:
+        yield served
