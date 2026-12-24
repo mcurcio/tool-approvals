@@ -204,12 +204,14 @@ assurance:
   the names that prove this level; the latest of those present counts, and other names are ignored.
 - The proof time can only make the sign-in moment earlier, never later. A level without `proved_at` works by
   `auth_time` alone.
-- A sign-in at the level is refused (403, nobody is signed in) with `no-proof-time` when the claim is missing, is not
+- A sign-in at the level is refused (403, and that sign-in is not kept) with `no-proof-time` when the claim is missing, is not
   an object, holds none of the names, or holds anything but such a moment under one of them; and with
   `future-proof-time` when the proof time is later than the desk's clock. A wrong `claim` therefore refuses every
-  sign-in at that level: check a real ID token before you turn it on.
+  sign-in at that level: check a real ID token before you turn it on. So does a provider session that still reports the level but holds
+  no moment for it, one from before the provider recorded them: end those sessions when you turn it on.
 - A session counts only under the setting its moment was measured under. After you add, change or remove a level's
-  `proved_at`, people signed in at that level sign in once more.
+  `proved_at`, people signed in at that level sign in once more. While replicas still differ in the setting, each judges by its
+  own, so the limit is exact, and sign-ins settle, only once all of them have it.
 - The claim must be an object of named moments. One plain number does not work.
 - It governs the desk only. A system that answers through the [Answers API](answers-api.md) must send the proof time
   itself, as `signed_in_at`.
@@ -221,7 +223,7 @@ assurance:
 - `acr`, `auth_time` and the groups claim in the **ID token** for scope `openid` alone: the desk asks for no
   other scope and does not call the UserInfo endpoint.
 - **`acr_values` honoured** with a stronger sign-in when asked, and `acr` set to the level actually met.
-- **`max_age` honoured** (`prompt=login` for levels with `proved_at`) where the provider may reuse an earlier sign-in
+- **`max_age` honoured** (`prompt=login` where that level or a stronger one has `proved_at`) where the provider may reuse an earlier sign-in
   for a requested level, and
   `auth_time` set to the moment of the sign-in ceremony that met the requested level.
   With a provider that proves only the requested level afresh, `auth_time` vouches for that level's step alone: a

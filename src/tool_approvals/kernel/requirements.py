@@ -90,7 +90,7 @@ class AnswerFacts:
     approver: ApproverId
     approver_groups: frozenset[GroupRef]
     assurance: AssuranceName
-    sign_in_moment: datetime  # the earlier of the IdP's auth_time and the surface's own receipt of the token
+    sign_in_moment: datetime  # the earliest of the IdP's auth_time, the level's proof time and the surface's receipt
 
 
 class AnswerError(StrEnum):
