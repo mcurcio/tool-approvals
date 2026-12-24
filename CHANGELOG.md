@@ -1,3 +1,9 @@
+## [0.11.0](https://github.com/mcurcio/tool-approvals/compare/v0.10.1...v0.11.0) (2026-12-24)
+
+### Features
+
+* **desk:** age a sign-in by when its level was proved ([f481e99](https://github.com/mcurcio/tool-approvals/commit/f481e99a22aaa2de76db33c332ddcf6a4b21de98))
+
 ## [0.10.1](https://github.com/mcurcio/tool-approvals/compare/v0.10.0...v0.10.1) (2026-12-23)
 
 ### Bug Fixes
