@@ -184,7 +184,8 @@ Approvals checks everything above, but it cannot see inside your surface. Wiring
 
 - **Sign people in for real.** Vouch an assurance level only for a sign-in that met it (for example a passkey
   confirmation your identity provider reports in its `acr`), and `signed_in_at` only as the moment of that sign-in,
-  never the time of the answer. The cap limits the damage a surface can do; it does not make a weak sign-in strong.
+  never the time of the answer. If your provider can finish a sign-in later than it proved the level, send the moment of
+  the proof: a level's `proved_at` governs the desk only. The cap limits the damage a surface can do; it does not make a weak sign-in strong.
 - **Vouch only groups the identity provider asserted** for that person, never ones the person or an agent typed.
 - **Show what Review returned, and send its digest back.** Show the arguments and any `other_params`
   exactly, as text, and the agent's words as quotes: the digest covers `other_params`, so a surface that leaves them

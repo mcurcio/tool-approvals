@@ -44,7 +44,7 @@ The Python packages, what each may import, what each module promises, and how Ap
 | Form token | The desk's signed proof that an answer comes from the page that showed this digest |
 | Cursor | One channel's delivery position (the last delivered event id) |
 | Commit-order lock, channel lock | See [Postgres mechanics](#postgres-mechanics) |
-| Sign-in moment | The earlier of the identity provider's `auth_time` and the desk's receipt of the token |
+| Sign-in moment | The earlier of the identity provider's `auth_time` and the desk's receipt of the token, or the level's proof time (`proved_at`) when that is earlier still |
 | Conformance suite | Black-box tests a gateway's wiring must pass |
 
 ## The module map
@@ -112,7 +112,7 @@ standard library's network, process and database modules):
 | `approvals.app.waits` | open, await (and later cancel) a wait | wait ids, status streams | Open a wait on another principal's ticket |
 | `approvals.app.answers` | an authenticated surface's answer | an `Answer`, or an answer error | Accept an agents'-side credential |
 | `approvals.app.deadlines`, `delivery`, `audit` | the due index; committed events; `after=<id>` | ended deadlines; deliveries, pauses, dead letters; audit records | Poll; send arguments or words |
-| `approvals.edges.desk` | a browser session (OIDC code + PKCE, `acr_values`, `max_age`; checks `aud`, `azp`, `nonce`, `acr`, `auth_time`) | review pages; answers as the desk surface; push subscriptions to configured push origins only | Render agent words, arguments or other params other than as escaped text (never in an attribute, URL or script); hide control or bidi characters (they show visibly) |
+| `approvals.edges.desk` | a browser session (OIDC code + PKCE, `acr_values`, `max_age` or `prompt=login`; checks `aud`, `azp`, `nonce`, `acr`, `auth_time`, the level's proof time) | review pages; answers as the desk surface; push subscriptions to configured push origins only | Render agent words, arguments or other params other than as escaped text (never in an attribute, URL or script); hide control or bidi characters (they show visibly) |
 | `config` | file, command | that command's typed view; every refusal listed. `config.patterns` is the one importer of RE2 (`google-re2`): `FullMatch` (compiled at construction, refusing a pattern RE2 cannot compile or one setting the `i` flag) and the match-anything floor; the gate's view carries each rule's `NameMatcher`s and `ExemptionView`s (a whitelist with its patterns compiled), and the operator's `CapabilityFilter` or none | Resolve another command's secrets; call an identity provider; match an operator pattern with Python's backtracking `re` |
 | `auth` | the registry; a bearer and, on a listener with `tls.client_ca`, the client certificate's DER leaf | one decision (entry, grants), used by both the gRPC interceptor and the ASGI guard; a bearer naming a different entry than the certificate refuses | Store a bearer in plain text |
 
@@ -194,7 +194,8 @@ so a wait racing an answer or a deadline conflicts and retries.
 | Stored kinds and states | Postgres enum types. A new value (`ALTER TYPE ... ADD VALUE`) is a contract migration: a release reading a value it does not know fails on load, so the value is added once every running release reads it, and written only after that (`scripts/check_migrations.py` refuses it in an expand migration). A new state with a deadline also changes the generated column, a contract migration |
 
 **Identity-provider premise for integrators:** `auth_time` must be the time of the sign-in ceremony that met the
-requested level. An identity provider that reuses an earlier ceremony for a higher `acr` breaks the step-up.
+requested level. An identity provider that reuses an earlier ceremony for a higher `acr` breaks the step-up,
+unless the level's `proved_at` names when it was proved.
 
 ## Language, libraries, packaging, release
 
@@ -218,7 +219,7 @@ requested level. An identity provider that reuses an earlier ceremony for a high
 | Mappings | **One conformance suite, run through each adapter** (real agentgateway, real Envoy, a plain Check API caller over gRPC and JSON): the gate is the last processor (a fixture tool records the bytes it receives), exact bytes, attested server, header replacement on the wait route, the agent's credentials kept from the gate, fail closed when the gate is stopped or slow. A case an adapter cannot express is skipped by name with its reason. The message rule and `ext_authz`'s classification table are also tested row by row as pure functions. A real listener proves an inbound deadline reaches Approvals less the reply reserve |
 | Check API, policy | The same golden cases over gRPC and JSON; OPA and an AuthZEN PDP as real images |
 | Store | Real Postgres: concurrent writers paused before commit never expose a later, lower id; an EVENTS wait past `lock_timeout` refuses; the waker and an event writer on one row do not deadlock; killing the channel-lock connection moves delivery with no cursor regression |
-| Desk | A scripted OIDC provider: too weak, too old, future `auth_time`, wrong `aud`, `azp` or `nonce` refused; a form token for another ticket, session or digest refused; hostile words, arguments and other params (HTML, `javascript:` URLs, control and bidi characters) render as visible escaped text |
+| Desk | A scripted OIDC provider: too weak, too old, future `auth_time` or proof time, wrong `aud`, `azp` or `nonce` refused; a form token for another ticket, session or digest refused; hostile words, arguments and other params (HTML, `javascript:` URLs, control and bidi characters) render as visible escaped text |
 | Answers API | Above-cap assurance, surface not allowed, digest mismatch, already answered, past deadline |
 | Channels | Order by id, at least once, pause, give-up; Web Push decrypted with test keys; a subscription outside the configured push origins refused |
 | Config | Refused: below the floor; a shared credential; an agents'-side entry granted a desk, answers or admin method; a bearer on a plaintext listener; a client-certificate entry granted more than check and `wait.call`, or one no listener asks for; a rule naming `principal` or `attributes`, or an adapter naming `attributes`; a capability filter that names nothing, both lists or neither, or a name twice; retention shorter than the give-up horizon; a duplicate YAML key |

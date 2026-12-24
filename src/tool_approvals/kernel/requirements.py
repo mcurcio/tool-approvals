@@ -23,9 +23,18 @@ class GroupRef:
 
 
 @dataclass(frozen=True, slots=True)
+class ProvedAt:
+    """Where an ID token names the moments a level was proved, for an IdP whose `auth_time` can be later than that."""
+
+    claim: str  # an object of named moments, each in seconds since 1970 UTC
+    keys: frozenset[str]  # the names that count; the latest of those present is the level's
+
+
+@dataclass(frozen=True, slots=True)
 class AssuranceLevel:
     name: AssuranceName
     acr: frozenset[str]  # the IdP `acr` values that vouch this level
+    proved_at: ProvedAt | None = None  # None: `auth_time` alone says when the sign-in happened
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +50,10 @@ class AssuranceScale:
     def level_of_acr(self, acr: str) -> AssuranceName | None:
         """The level an IdP `acr` value vouches, or None when no level lists it."""
         return next((level.name for level in self.levels if acr in level.acr), None)
+
+    def proved_at(self, name: AssuranceName) -> ProvedAt | None:
+        """Where the level's proof time is read, or None when it names none (or the scale does not hold it)."""
+        return next((level.proved_at for level in self.levels if level.name == name), None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +90,7 @@ class AnswerFacts:
     approver: ApproverId
     approver_groups: frozenset[GroupRef]
     assurance: AssuranceName
-    sign_in_moment: datetime  # the earlier of the IdP's auth_time and the surface's own receipt of the token
+    sign_in_moment: datetime  # the earliest of the IdP's auth_time, the level's proof time and the surface's receipt
 
 
 class AnswerError(StrEnum):

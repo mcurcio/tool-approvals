@@ -44,6 +44,22 @@
   set: { assurance.1.acr: ["1", "urn:example:acr:passkey"] }
   expect: ["assurance: the acr '1' is listed twice"]
 
+- name: a proved_at with an empty claim
+  set: { assurance.1.proved_at: { claim: "", keys: [key] } }
+  expect: ["assurance[1].proved_at.claim: String should have at least 1 character"]
+
+- name: a proved_at with no keys
+  set: { assurance.1.proved_at: { claim: proofs, keys: [] } }
+  expect: ["assurance[1].proved_at.keys: Tuple should have at least 1 item"]
+
+- name: a proved_at key named twice
+  set: { assurance.1.proved_at: { claim: proofs, keys: [key, other, key] } }
+  expect: ["assurance: the level 'passkey' names the proved_at key 'key' twice"]
+
+- name: a level without proved_at above one with it
+  set: { assurance.0.proved_at: { claim: proofs, keys: [key] } }
+  expect: ["assurance: the level 'passkey' needs proved_at, as the weaker level 'password' has it"]
+
 - name: a surface cap below the minimum of a requirement allowing it
   set: { surfaces.0.cap: password }
   expect: ["requirements.reviewed: the surface 'desk' it allows caps at 'password', below its minimum 'passkey'"]

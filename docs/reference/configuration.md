@@ -128,6 +128,8 @@ assurance:
     acr: ["1"]
   - name: passkey
     acr: ["2", "urn:example:acr:passkey"]
+    # Optional: where the ID token says when this level was proved, if that can be earlier than auth_time.
+    # proved_at: { claim: level_times, keys: ["2"] }
 
 # The deployment's minimum: no requirement may ask for less.
 floor:
@@ -160,6 +162,10 @@ surfaces:
 - **`assurance`** is ordered weakest first. A sign-in's level is the level whose `acr` list holds the identity
   provider's `acr` claim; an `acr` not listed matches no level, and the sign-in is refused. A level name or an
   `acr` value may appear only once.
+  `proved_at` (optional) names the ID token `claim`, an object of moments, and the `keys` in it that say when the level
+  was proved, so the desk ages a sign-in by its proof and not only by `auth_time`
+  ([desk](desk.md#when-the-provider-proves-a-level-earlier-proved_at)). Refused at load: an empty `claim`, no `keys`, a
+  key named twice, and a level without `proved_at` that is stronger than one with it.
 - **`floor`** is the weakest requirement the deployment accepts: every requirement's `min_assurance` must be at
   least the floor's and its `max_sign_in_age` at most the floor's, or the file is refused.
 - **`requirements`** are named; the policy names one per gated call. An answer counts only from a member of one of

@@ -17,7 +17,8 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 SIGN_IN_COOKIE: Final = "desk_sign_in"
-# How long a person may take at the provider. It lets no older sign-in count: that is auth_time's to decide.
+# How long a person may take at the provider. The sign-in's own times decide its age, and with a provider
+# whose auth_time can be later than its proof of the level, that takes the level's proved_at.
 MAX_AGE: Final = timedelta(minutes=10)
 _SALT: Final = "desk-sign-in-under-way"
 

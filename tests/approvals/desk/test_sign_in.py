@@ -11,14 +11,15 @@ import httpx
 import itsdangerous
 import pytest
 
-from tests.approvals.desk.conftest import CLIENT_ID, DESK_URL, SESSION_MAX_AGE, Desk
+from tests.approvals.desk.conftest import CLIENT_ID, DESK_URL, SESSION_MAX_AGE, Desk, sql_desk
 from tests.approvals.desk.driver import DeskPerson
 from tests.approvals.desk.memory_desk import memory_desk
-from tests.approvals.domain.examples import HUMAN, call_ref
+from tests.approvals.domain.examples import HUMAN, OTP, PASSKEY, PASSWORD, call_ref
 from tests.fixtures.oidc_provider import SignInScript
 from tool_approvals.approvals.edges.desk.app import SESSION_COOKIE
 from tool_approvals.approvals.edges.desk.under_way import SIGN_IN_COOKIE
 from tool_approvals.kernel.names import Ticket
+from tool_approvals.kernel.requirements import AssuranceLevel, AssuranceScale, ProvedAt
 
 PASSWORD_ACR, OTP_ACR, PASSKEY_ACR = "1", "2", "3"  # the example scale; HUMAN asks for otp within 2 minutes
 WEAK = SignInScript(acr=PASSWORD_ACR)
@@ -314,3 +315,77 @@ async def test_a_weaker_sign_in_replaces_a_stronger_one_no_longer_fresh() -> Non
         page = await person.open(ticket, SignInScript(acr=OTP_ACR))
         assert (page.status_code, str(page.url)) == (200, person.review_url(ticket))
         assert _level(person) == "otp"
+
+
+# A provider that finishes a sign-in later than it proved the level (a page shown after the passkey, a password typed
+# again later): with proved_at the proof's own time decides.
+
+PROVED_AT = ProvedAt("proofs", frozenset({"key"}))
+OTP_TIMED = AssuranceScale(
+    (
+        AssuranceLevel(PASSWORD, frozenset({PASSWORD_ACR})),
+        AssuranceLevel(OTP, frozenset({OTP_ACR}), PROVED_AT),
+        AssuranceLevel(PASSKEY, frozenset({PASSKEY_ACR}), PROVED_AT),
+    )
+)
+PASSKEY_TIMED = AssuranceScale(
+    (
+        AssuranceLevel(PASSWORD, frozenset({PASSWORD_ACR})),
+        AssuranceLevel(OTP, frozenset({OTP_ACR})),
+        AssuranceLevel(PASSKEY, frozenset({PASSKEY_ACR}), PROVED_AT),
+    )
+)
+
+
+def _proved(ago: timedelta, acr: str = OTP_ACR) -> SignInScript:
+    """A sign-in that finished a second ago, its level proved `ago`."""
+    return SignInScript(acr=acr, claims={"proofs": {"key": int(time.time() - ago.total_seconds()), "password": 1}})
+
+
+FRESH_PROOF = timedelta(seconds=5)
+OLD_PROOF = HUMAN.max_sign_in_age + timedelta(seconds=30)
+
+
+async def test_an_old_proof_behind_a_new_auth_time_cannot_answer() -> None:
+    async with sql_desk(OTP_TIMED) as desk:
+        ticket = await desk.world.ticket()
+        person = desk.person()
+        assert await person.answer(ticket, "approve", _proved(OLD_PROOF)) == 403
+        assert "sign-in-too-old" in person.browser.visited[-1].text
+        # Plainly, for the level, then anew: each once. max_age would be met by the new auth_time.
+        plain, level, anew = desk.idp.authorizations
+        assert ("acr_values" in plain, "prompt" in plain, "prompt" in level) == (False, False, False)
+        assert (anew["acr_values"], anew["prompt"]) == (OTP_ACR, "login")
+        assert not any("max_age" in asked for asked in desk.idp.authorizations)
+
+
+async def test_a_proof_made_anew_answers() -> None:
+    async with sql_desk(OTP_TIMED) as desk:
+        ticket = await desk.world.ticket()
+        old, new = _proved(OLD_PROOF), _proved(FRESH_PROOF)
+        assert await desk.person().answer(ticket, "approve", old, old, new) == 303
+
+
+async def test_a_stronger_level_with_an_old_proof_is_asked_for_anew_by_prompt() -> None:
+    """The requirement's own level names no proof time, but the provider reports a stronger one that does."""
+    async with sql_desk(PASSKEY_TIMED) as desk:
+        ticket = await desk.world.ticket()
+        old, new = _proved(OLD_PROOF, PASSKEY_ACR), _proved(FRESH_PROOF, PASSKEY_ACR)
+        assert await desk.person().answer(ticket, "approve", old, old, new) == 303
+        assert desk.idp.authorizations[-1]["prompt"] == "login"
+
+
+@pytest.mark.parametrize(
+    ("claims", "refusal"),
+    [
+        pytest.param({}, "no-proof-time", id="no-claim"),
+        pytest.param({"proofs": {"key": int(time.time()) + 3600}}, "future-proof-time", id="in-the-future"),
+    ],
+)
+async def test_a_refused_proof_time_signs_nobody_in(claims: dict[str, object], refusal: str) -> None:
+    async with sql_desk(OTP_TIMED) as desk:
+        person = desk.person()
+        page = await person.open(await desk.world.ticket(), SignInScript(claims=claims))
+        assert page.status_code == 403
+        assert refusal in page.text
+        assert SESSION_COOKIE not in person.browser.cookies
